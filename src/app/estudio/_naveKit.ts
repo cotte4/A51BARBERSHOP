@@ -272,6 +272,56 @@ function crearGeometriasOvni() {
   return { panza, casco, banda, motor, nucleo, cupula, luz, rayo };
 }
 
+// ————————————————————————————— Cosmética —————————————————————————————
+// Lo que algunos aliens llevan puesto, al azar: gafas, gorra o gorrito de fiesta, cadena de oro, un
+// bastón de luz en la mano, o van parados arriba de un platillo. Las de la cabeza están en el espacio
+// de la cabeza; la cadena y el platillo, en el del cuerpo (origen en el centro de la cabeza); el
+// bastón, en el del brazo (origen en el hombro).
+
+export type Cosmetica = { gafas: boolean; cabeza: "gorra" | "gorrito" | null; cadena: boolean; baston: boolean; platillo: boolean };
+
+/** Qué le toca a un alien. Cerca de la mitad no lleva nada: así el que lleva algo se nota. */
+export function sortearCosmetica(): Cosmetica {
+  const suerte = Math.random();
+  return {
+    gafas: Math.random() < 0.16,
+    cabeza: suerte < 0.09 ? "gorra" : suerte < 0.18 ? "gorrito" : null,
+    cadena: Math.random() < 0.16,
+    baston: Math.random() < 0.14,
+    platillo: Math.random() < 0.1,
+  };
+}
+
+/** Dónde va el platillo: bajo el torso de un bailarín (no tiene piernas) o bajo los pies de un alien entero. */
+export const PLATILLO_Y = { torso: -2.42, pies: -2.98 };
+
+function crearGeometriasCosmetica(ovni: { panza: THREE.BufferGeometry; casco: THREE.BufferGeometry; banda: THREE.BufferGeometry }) {
+  const unir = (partes: THREE.BufferGeometry[]) => {
+    const unida = mergeGeometries(partes);
+    partes.forEach((p) => p.dispose());
+    return unida;
+  };
+  // Gafas: un visor negro que envuelve la cara a la altura de los ojos.
+  const gafas = new THREE.CylinderGeometry(1.06, 1.06, 0.46, 28, 1, true, -1.15, 2.3).scale(1, 1, 0.95).translate(0, -0.03, 0);
+  // Gorra: la copa calzada en el cráneo y la visera para adelante, apenas caída.
+  const gorra = unir([
+    new THREE.SphereGeometry(1, 24, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.72, 1.1).translate(0, 0.48, -0.03),
+    new THREE.CylinderGeometry(0.62, 0.62, 0.05, 20).scale(1, 1, 0.9).rotateX(0.15).translate(0, 0.52, 0.95),
+  ]);
+  // Gorrito de fiesta: un cono con pompón, torcido para un costado.
+  const gorrito = unir([new THREE.ConeGeometry(0.42, 0.95, 20).translate(0, 1.42, 0), new THREE.SphereGeometry(0.11, 12, 8).translate(0, 1.92, 0)]).rotateZ(0.2);
+  // Cadena: cuelga del cuello sobre el pecho, con su medalla.
+  const cadena = unir([
+    new THREE.TorusGeometry(0.24, 0.028, 8, 28).rotateX(Math.PI / 2 + 0.73).translate(0, -1.52, 0.06),
+    new THREE.CylinderGeometry(0.075, 0.075, 0.03, 16).rotateX(Math.PI / 2).translate(0, -1.75, 0.27),
+  ]);
+  // Bastón de luz: cruzado en la mano (que está en y ≈ -0.9 del hombro).
+  const baston = new THREE.CapsuleGeometry(0.04, 0.6, 3, 8).rotateZ(Math.PI / 2 - 0.5).translate(0, -0.92, 0.05);
+  // Platillo: el ovni de siempre en chico. Los originales son del kit: no se sueltan acá.
+  const platillo = mergeGeometries([ovni.panza, ovni.casco, ovni.banda]).scale(0.5, 0.5, 0.5);
+  return { gafas, gorra, gorrito, cadena, baston, platillo };
+}
+
 // ————————————————————————————— Kit —————————————————————————————
 
 /** Geometrías y materiales que comparten todos los actores: se crean una vez. */
@@ -311,6 +361,10 @@ export function crearKit() {
   const ojo = new THREE.MeshPhysicalMaterial({ color: 0x010203, roughness: 0.2, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 0.6 });
   const brillo = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const boca = new THREE.MeshStandardMaterial({ color: 0x0b1608, roughness: 0.8 });
+  // Cosmética: oro para la cadena, vidrio negro para las gafas (es una lámina: se ve de los dos lados) y tela para la gorra.
+  const oro = new THREE.MeshStandardMaterial({ color: 0xffc24a, metalness: 1, roughness: 0.22, emissive: 0x3a2600, envMapIntensity: 1.2 });
+  const lente = new THREE.MeshPhysicalMaterial({ color: 0x05060a, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.2, side: THREE.DoubleSide });
+  const tela = conBorde(new THREE.MeshStandardMaterial({ color: 0x2b2350, roughness: 0.7 }), borde, 0.8, 2.4);
 
   const texturasPlaneta = [crearTexturaPlaneta(0x6a3bc4, 1.3), crearTexturaPlaneta(0x1aa89c, 4.1), crearTexturaPlaneta(0xd08a2e, 7.7)];
   const atmosferas = [0xb48cff, 0x7dfff0, 0xffd38a].map((c) => ({ value: new THREE.Color(c) }));
@@ -322,8 +376,9 @@ export function crearKit() {
   const cabeza = crearGeometriaCabeza();
   const cara = geometriasDeCara(cabeza);
   const antena = crearGeometriaAntena();
+  const ovni = crearGeometriasOvni();
   const geo = {
-    ...crearGeometriasOvni(),
+    ...ovni,
     cabeza,
     ...cara,
     tallo: antena.tallo,
@@ -337,6 +392,7 @@ export function crearKit() {
     anillo: new THREE.RingGeometry(1.4, 2.1, 96),
     onda: new THREE.TorusGeometry(1, 0.035, 8, 96),
   };
+  const cosmetica = crearGeometriasCosmetica(ovni);
 
   const pelota = crearPelota();
   const puntoRedondo = crearPuntoRedondo();
@@ -362,6 +418,10 @@ export function crearKit() {
     ojo,
     brillo,
     boca,
+    oro,
+    lente,
+    tela,
+    cosmetica,
     planetaMats,
     texturasPlaneta,
     texturaAnillo,
@@ -398,7 +458,8 @@ export function liberarKit(kit: Kit) {
   kit.texturaAnillo.dispose();
   kit.texturasPlaneta.forEach((t) => t.dispose());
   Object.values(kit.geo).forEach((g) => g.dispose());
-  [kit.casco, kit.panza, kit.cupula, kit.aroRosa, kit.luz, kit.motor, kit.pielVerde, kit.pielRosa, kit.traje, kit.ojo, kit.brillo, kit.boca, ...kit.planetaMats].forEach(
+  Object.values(kit.cosmetica).forEach((g) => g.dispose());
+  [kit.oro, kit.lente, kit.tela, kit.casco, kit.panza, kit.cupula, kit.aroRosa, kit.luz, kit.motor, kit.pielVerde, kit.pielRosa, kit.traje, kit.ojo, kit.brillo, kit.boca, ...kit.planetaMats].forEach(
     (m) => m.dispose()
   );
   kit.moldes.forEach((molde) => molde.propias.forEach((g) => g.dispose()));
@@ -578,6 +639,20 @@ export function crearAlien(kit: Kit) {
     grupo.add(cadera);
     return cadera;
   });
+
+  // Lo que le tocó llevar puesto: cada cosa cuelga de la parte que la mueve.
+  const lleva = sortearCosmetica();
+  const c = kit.cosmetica;
+  if (lleva.gafas) cabeza.grupo.add(new THREE.Mesh(c.gafas, kit.lente));
+  if (lleva.cabeza === "gorra") cabeza.grupo.add(new THREE.Mesh(c.gorra, kit.tela));
+  if (lleva.cabeza === "gorrito") cabeza.grupo.add(new THREE.Mesh(c.gorrito, kit.aroRosa));
+  if (lleva.cadena) grupo.add(new THREE.Mesh(c.cadena, kit.oro));
+  if (lleva.baston) brazos[1].add(new THREE.Mesh(c.baston, kit.motor));
+  if (lleva.platillo) {
+    const platillo = new THREE.Mesh(c.platillo, kit.casco);
+    platillo.position.y = PLATILLO_Y.pies;
+    grupo.add(platillo);
+  }
 
   const fase = Math.random() * Math.PI * 2;
   // Hacia dónde mira, suavizado: la cabeza sigue al dedo sin saltos.

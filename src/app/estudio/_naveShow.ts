@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { NAVE_INICIAL, type ModeloNave } from "@/lib/estudio-naves";
 import { BANDAS } from "./_analisis";
 import { crearNave, elegirModelo, vaivenDe, type Nave, type Vaiven } from "./_naveFlota";
-import { azar, CUELLO_Y, CUERPO, mitadVisible, nuevoVaiven, OJO, orientarNave, PANZA_Y, suave, type Kit } from "./_naveKit";
+import { azar, CUELLO_Y, CUERPO, mitadVisible, nuevoVaiven, OJO, orientarNave, PANZA_Y, PLATILLO_Y, sortearCosmetica, suave, type Cosmetica, type Kit } from "./_naveKit";
 import { conBorde } from "./_naveMateriales";
 
 // Las piezas fijas del show: siempre están y reaccionan a la música cuadro a cuadro.
@@ -568,6 +568,8 @@ type Bailarin = {
   saltoDesde: number;
   saltoAlto: number;
   rosa: boolean;
+  /** Lo que lleva puesto (sorteado al nacer). */
+  lleva: Lleva;
   /** 0: brazos arriba en los saltos · 1: puño al ritmo · 2: brazos que van y vienen. */
   estilo: number;
   parpadeo: number;
@@ -763,6 +765,9 @@ export type Rave = Pieza & {
   empujar: (indice: number, lado: 1 | -1, fuerza: number, reloj: number) => void;
 };
 
+type Lleva = Record<"gafas" | "gorra" | "gorrito" | "cadena" | "platillo" | "baston", boolean>;
+const llevaDe = (c: Cosmetica): Lleva => ({ gafas: c.gafas, gorra: c.cabeza === "gorra", gorrito: c.cabeza === "gorrito", cadena: c.cadena, platillo: c.platillo, baston: c.baston });
+
 export function crearRave(kit: Kit): Rave {
   const g = kit.geo;
   // Instancias: una sola llamada de dibujo por parte para los 22, así la rave es liviana.
@@ -772,7 +777,20 @@ export function crearRave(kit: Kit): Rave {
   const ojos = new THREE.InstancedMesh(g.ojos, kit.ojo, BAILARINES);
   const brillos = new THREE.InstancedMesh(g.brillos, kit.brillo, BAILARINES);
   const cuerpos = new THREE.InstancedMesh(g.cuerpo, kit.traje, BAILARINES);
-  const partes = [cabezas, brazos, ojos, brillos, cuerpos];
+  // Cosmética: una malla de instancias por cosa; el que no la lleva queda con escala 0. `sigue` dice
+  // con qué parte se mueve (la cabeza, el cuerpo o el brazo derecho).
+  const c = kit.cosmetica;
+  const extras = (
+    [
+      { clave: "gafas", geometria: c.gafas, material: kit.lente, sigue: "cabeza", y: 0 },
+      { clave: "gorra", geometria: c.gorra, material: kit.tela, sigue: "cabeza", y: 0 },
+      { clave: "gorrito", geometria: c.gorrito, material: kit.aroRosa, sigue: "cabeza", y: 0 },
+      { clave: "cadena", geometria: c.cadena, material: kit.oro, sigue: "cuerpo", y: 0 },
+      { clave: "platillo", geometria: c.platillo, material: kit.casco, sigue: "cuerpo", y: PLATILLO_Y.torso },
+      { clave: "baston", geometria: c.baston, material: kit.motor, sigue: "brazo", y: 0 },
+    ] as const
+  ).map((extra) => ({ ...extra, malla: new THREE.InstancedMesh(extra.geometria, extra.material, BAILARINES) }));
+  const partes = [cabezas, brazos, ojos, brillos, cuerpos, ...extras.map((extra) => extra.malla)];
   partes.forEach((p) => p.instanceMatrix.setUsage(THREE.DynamicDrawUsage));
   const grupo = new THREE.Group();
   grupo.add(...partes);
@@ -793,6 +811,7 @@ export function crearRave(kit: Kit): Rave {
       saltoDesde: -10,
       saltoAlto: 0,
       rosa: Math.random() < 0.3,
+      lleva: llevaDe(sortearCosmetica()),
       estilo: Math.floor(Math.random() * 3),
       parpadeo: azar(0, 4),
       alzada: 0,
@@ -1513,6 +1532,7 @@ export function crearRave(kit: Kit): Rave {
           for (const parte of [cabezas, ojos, brillos, cuerpos]) parte.setMatrixAt(i, oculto);
           brazos.setMatrixAt(i * 2, oculto);
           brazos.setMatrixAt(i * 2 + 1, oculto);
+          for (const extra of extras) extra.malla.setMatrixAt(i, oculto);
           return;
         }
         const f = b.fuera;
@@ -1632,6 +1652,12 @@ export function crearRave(kit: Kit): Rave {
 
         matriz.copy(raiz.matrix).multiply(ponerLocal(0, CUERPO.y, 0, 0, 0, 0));
         cuerpos.setMatrixAt(i, matriz);
+        for (const extra of extras) {
+          if (extra.sigue === "brazo") continue;
+          if (!b.lleva[extra.clave]) extra.malla.setMatrixAt(i, oculto);
+          else if (extra.sigue === "cabeza") extra.malla.setMatrixAt(i, cabeza);
+          else extra.malla.setMatrixAt(i, matriz.copy(raiz.matrix).multiply(ponerLocal(0, extra.y, 0, 0, 0, 0)));
+        }
 
         // Brazos: en el drop todos arriba (y el que tocaron mientras gira, y los que hacen la ola); si
         // no, cada uno baila a su manera. Afuera del baile, lo que pide su estado.
@@ -1660,6 +1686,8 @@ export function crearRave(kit: Kit): Rave {
           const indice = i * 2 + (lado < 0 ? 0 : 1);
           brazos.setMatrixAt(indice, matriz);
           brazos.setColorAt(indice, tmpColor);
+          // Lo que lleva en la mano va con el brazo derecho.
+          if (lado === 1) for (const extra of extras) if (extra.sigue === "brazo") extra.malla.setMatrixAt(i, b.lleva[extra.clave] ? matriz : oculto);
         }
       });
       partes.forEach((parte) => {
