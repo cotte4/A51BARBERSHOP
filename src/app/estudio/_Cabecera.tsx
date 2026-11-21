@@ -1,4 +1,5 @@
 import type { TemaEstudio } from "@/lib/estudio";
+import { duracionEscuchable } from "@/lib/estudio-recorte";
 import { META_TEMAS } from "@/lib/estudio-reglas";
 import { portadaUrl } from "./_Reproductor";
 
@@ -6,7 +7,7 @@ import { portadaUrl } from "./_Reproductor";
 // disco y los números (temas · minutos · escuchas).
 
 function duracionTotal(temas: TemaEstudio[]): string {
-  const minutos = Math.round(temas.reduce((suma, tema) => suma + (tema.duracionSeg ?? 0), 0) / 60);
+  const minutos = Math.round(temas.reduce((suma, tema) => suma + (duracionEscuchable(tema) ?? 0), 0) / 60);
   if (minutos < 60) return `${minutos} min`;
   return `${Math.floor(minutos / 60)} h ${minutos % 60} min`;
 }

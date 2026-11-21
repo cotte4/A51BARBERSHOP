@@ -13,6 +13,7 @@ import {
   siguenDeLaLista,
   type DondeEncolar,
 } from "@/lib/estudio-lista";
+import { duracionEscuchable } from "@/lib/estudio-recorte";
 import { formatDuracion } from "@/lib/estudio-reglas";
 
 const ARTISTA = "Was & Pinky";
@@ -285,6 +286,12 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
     }
   }, [actualId, temas]);
 
+  // Recorte del final: dónde termina el tema que suena (null = hasta el final del archivo).
+  const finRef = useRef<{ id: string; fin: number } | null>(null);
+  useEffect(() => {
+    finRef.current = actual && actual.finSeg !== null ? { id: actual.id, fin: actual.finSeg } : null;
+  }, [actual]);
+
   // Eventos del <audio>. Los handlers que cambian de tema se leen de una ref para no re-suscribir.
   const siguienteRef = useRef(siguiente);
   useEffect(() => {
@@ -297,10 +304,13 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
 
     const posicion = () => {
       if (!("mediaSession" in navigator) || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+      // En la pantalla bloqueada también dura hasta el corte.
+      const corte = finRef.current;
+      const largo = corte && audio.src.includes(corte.id) ? Math.min(audio.duration, corte.fin) : audio.duration;
       try {
         navigator.mediaSession.setPositionState({
-          duration: audio.duration,
-          position: Math.min(audio.currentTime, audio.duration),
+          duration: largo,
+          position: Math.min(audio.currentTime, largo),
           playbackRate: audio.playbackRate,
         });
       } catch {
@@ -320,6 +330,13 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
     };
     const alAvanzar = () => {
       setTiempo(audio.currentTime);
+      // Tema recortado: al llegar al corte termina, igual que si se acabara el archivo. Se avisa con
+      // el mismo evento `ended`, así se enteran todos los que lo escuchan (este player y el juego).
+      const corte = finRef.current;
+      if (corte && !audio.paused && audio.currentTime >= corte.fin && audio.src.includes(corte.id)) {
+        audio.dispatchEvent(new Event("ended"));
+        return;
+      }
       // Escucha: suma solo el avance normal (saltos de más de 1,5 s son adelantar o volver).
       const escucha = escuchaRef.current;
       const avance = audio.currentTime - escucha.ultimo;
@@ -337,7 +354,9 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
         audio.currentTime = retomarDesdeRef.current;
         retomarDesdeRef.current = null;
       }
-      setDuracion(Number.isFinite(audio.duration) ? audio.duration : 0);
+      const largo = Number.isFinite(audio.duration) ? audio.duration : 0;
+      const corte = finRef.current;
+      setDuracion(corte && audio.src.includes(corte.id) ? Math.min(largo, corte.fin) : largo);
       posicion();
     };
     const alTerminar = () => {
@@ -594,18 +613,19 @@ export function BarraReproductor({ reproductor, onNave, naveAbierta, escondida =
                 </span>
               ) : null}
             </button>
-            {/* Tres columnas iguales a los costados: los controles quedan en el centro exacto. */}
-            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-              <div className="flex min-w-0 items-center gap-3">
+            {/* En el celu el título se lleva todo el ancho que sobra (hasta dos renglones); con lugar, tres
+                columnas iguales a los costados y los controles quedan en el centro exacto. */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 sm:grid-cols-[1fr_auto_1fr]">
+              <div className="flex min-w-0 items-center gap-2 sm:gap-3">
                 <button type="button" onClick={onNave} aria-label={naveAbierta ? "Cerrar la nave" : "Ver la nave"} className="shrink-0">
                   <Portada tema={actual} size="md" />
                 </button>
                 <div className="min-w-0">
-                  <p className="truncate font-semibold text-white">{actual.titulo}</p>
-                  <p className="truncate text-sm text-zinc-400">{ARTISTA}</p>
+                  <p className="line-clamp-2 text-sm font-semibold leading-tight text-white sm:line-clamp-1 sm:text-base">{actual.titulo}</p>
+                  <p className="hidden truncate text-sm text-zinc-400 sm:block">{ARTISTA}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center sm:gap-1">
                 <button type="button" onClick={anterior} aria-label="Anterior" className="rounded-full p-2 text-zinc-300 hover:text-white">
                   <SaltoIcon atras />
                 </button>
@@ -626,14 +646,15 @@ export function BarraReproductor({ reproductor, onNave, naveAbierta, escondida =
                 <button
                   type="button"
                   onClick={onNave}
-                  className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-semibold ${
+                  aria-label={naveAbierta ? "Volver a la playlist" : "Ver la nave"}
+                  className={`flex items-center gap-1.5 rounded-full border p-2.5 text-sm font-semibold sm:px-3 sm:py-1.5 ${
                     naveAbierta
                       ? "border-white/20 text-zinc-100 hover:border-[#8cff59]/60 hover:text-[#8cff59]"
                       : "border-[#8cff59]/50 text-[#8cff59] hover:bg-[#8cff59]/10"
                   }`}
                 >
                   {naveAbierta ? <PlaylistIcon /> : <NaveIcon />}
-                  {naveAbierta ? "Playlist" : "Nave"}
+                  <span className="hidden sm:inline">{naveAbierta ? "Playlist" : "Nave"}</span>
                 </button>
               </div>
             </div>
@@ -649,7 +670,7 @@ export function BarraReproductor({ reproductor, onNave, naveAbierta, escondida =
                 aria-label="Posición del tema"
                 className="h-1 flex-1 cursor-pointer accent-[#8cff59]"
               />
-              <span className="w-9">{formatDuracion(duracion || actual.duracionSeg)}</span>
+              <span className="w-9">{formatDuracion(duracion || duracionEscuchable(actual))}</span>
             </div>
           </div>
         </div>

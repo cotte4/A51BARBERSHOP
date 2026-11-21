@@ -9,6 +9,7 @@ import { estudioEscuchas, estudioHangar, estudioPartidas, estudioTemas } from "@
 import { estudioBlobToken, getEstudioActor } from "@/lib/estudio";
 import { mejorRecordDe, recordDelTema, type RecordTema } from "@/lib/estudio-juego";
 import { ordenarRanking } from "@/lib/estudio-lista";
+import { normalizarFin, RECORTE_MIN_SEG } from "@/lib/estudio-recorte";
 import { esModeloNave, FICHAS, navesDesbloqueadas, nuevasDesbloqueadas, type ModeloNave } from "@/lib/estudio-naves";
 import {
   AUDIO_MAX_BYTES,
@@ -43,6 +44,8 @@ const editarSchema = z.object({
   ...textos,
   // undefined = no se toca; string = portada nueva
   portadaPathname: z.string().regex(PORTADA_PATHNAME).optional(),
+  // undefined = no se toca; null = sin recorte; número = el segundo donde termina
+  finSeg: z.number().min(RECORTE_MIN_SEG).max(60 * 60).nullable().optional(),
 });
 
 function primerError(error: z.ZodError): string {
@@ -106,7 +109,7 @@ export async function editarTemaAction(input: z.input<typeof editarSchema>): Pro
   if (!datos.success) return { ok: false, mensaje: primerError(datos.error) };
 
   const [actual] = await db
-    .select({ portadaPathname: estudioTemas.portadaPathname })
+    .select({ portadaPathname: estudioTemas.portadaPathname, duracionSeg: estudioTemas.duracionSeg })
     .from(estudioTemas)
     .where(eq(estudioTemas.id, datos.data.id))
     .limit(1);
@@ -117,12 +120,17 @@ export async function editarTemaAction(input: z.input<typeof editarSchema>): Pro
     return { ok: false, mensaje: "La portada no terminó de subir. Probá de nuevo." };
   }
 
+  // El corte no puede pasar del largo del archivo (si se conoce); pegado al final es "sin recorte".
+  const pedido = datos.data.finSeg;
+  const finSeg = pedido === undefined || pedido === null || !actual.duracionSeg ? pedido : normalizarFin(pedido, actual.duracionSeg + 1);
+
   await db
     .update(estudioTemas)
     .set({
       titulo: datos.data.titulo,
       genero: datos.data.genero,
       ...(portadaNueva ? { portadaPathname: portadaNueva } : {}),
+      ...(finSeg !== undefined ? { finSeg } : {}),
     })
     .where(eq(estudioTemas.id, datos.data.id));
 

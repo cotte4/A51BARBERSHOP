@@ -5,6 +5,7 @@ import { useEffect, useId, useState } from "react";
 import type { TemaEstudio } from "@/lib/estudio";
 import { GENERO_MAX, formatDuracion, TITULO_MAX, tituloDesdeArchivo } from "@/lib/estudio-reglas";
 import { borrarTemaAction, crearTemaAction, editarTemaAction } from "./actions";
+import RecorteFinal from "./_RecorteFinal";
 import { leerDuracion, problemaConMp3, subirAudio, subirPortada } from "./_subir";
 
 const inputClase =
@@ -15,9 +16,11 @@ type Props = {
   modo: { tipo: "nuevo"; archivo?: File } | { tipo: "editar"; tema: TemaEstudio };
   generos: string[];
   onCerrar: () => void;
+  /** Pausa lo que esté sonando en la página (para escuchar el final recortado sin que se pisen). */
+  onPausarPlayer: () => void;
 };
 
-export default function HojaTema({ modo, generos, onCerrar }: Props) {
+export default function HojaTema({ modo, generos, onCerrar, onPausarPlayer }: Props) {
   const router = useRouter();
   const ids = useId();
   const editando = modo.tipo === "editar" ? modo.tema : null;
@@ -26,6 +29,7 @@ export default function HojaTema({ modo, generos, onCerrar }: Props) {
   const [duracion, setDuracion] = useState<number | null>(null);
   const [titulo, setTitulo] = useState(editando?.titulo ?? "");
   const [genero, setGenero] = useState(editando?.genero ?? "");
+  const [finSeg, setFinSeg] = useState<number | null>(editando?.finSeg ?? null);
   const [portada, setPortada] = useState<File | null>(null);
   const [portadaPreview, setPortadaPreview] = useState<string | null>(null);
   const [progreso, setProgreso] = useState<number | null>(null);
@@ -96,7 +100,14 @@ export default function HojaTema({ modo, generos, onCerrar }: Props) {
       }
 
       if (editando) {
-        const resultado = await editarTemaAction({ id: editando.id, titulo, genero, portadaPathname });
+        const resultado = await editarTemaAction({
+          id: editando.id,
+          titulo,
+          genero,
+          portadaPathname,
+          // Solo viaja si lo cambiaron.
+          finSeg: finSeg === editando.finSeg ? undefined : finSeg,
+        });
         if (!resultado.ok) {
           setError(resultado.mensaje);
           return;
@@ -227,6 +238,10 @@ export default function HojaTema({ modo, generos, onCerrar }: Props) {
               <span className="text-xs text-zinc-500">Tocá para elegir una imagen</span>
             </span>
           </label>
+
+          {editando ? (
+            <RecorteFinal temaId={editando.id} finSeg={finSeg} onCambiar={setFinSeg} onPausarPlayer={onPausarPlayer} deshabilitado={guardando} />
+          ) : null}
 
           {progreso !== null ? (
             <div>

@@ -627,6 +627,7 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
           modo={hoja}
           generos={generos}
           onCerrar={cerrarHoja}
+          onPausarPlayer={() => reproductor.audioRef.current?.pause()}
         />
       ) : null}
     </>

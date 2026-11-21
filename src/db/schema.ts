@@ -7,6 +7,7 @@ import {
   date,
   timestamp,
   integer,
+  real,
   time,
   jsonb,
   check,
@@ -1859,6 +1860,9 @@ export const estudioTemas = pgTable("estudio_temas", {
   audioBytes: integer("audio_bytes").notNull(),
   // La lee el navegador antes de guardar; null si no la pudo leer.
   duracionSeg: integer("duracion_seg"),
+  // Recorte del final: en qué segundo termina para quien lo escucha (null = hasta el final del
+  // archivo). El MP3 no se toca. Ver src/lib/estudio-recorte.ts.
+  finSeg: real("fin_seg"),
   portadaPathname: text("portada_pathname"),
   // Puesto en el ranking (0 = primero). Uno solo, compartido por Was y Pinky; los nuevos van al final.
   orden: integer("orden").notNull().default(0),

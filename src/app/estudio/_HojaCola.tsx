@@ -4,6 +4,7 @@ import { Reorder, useDragControls } from "framer-motion";
 import { useEffect, useId, type ReactNode } from "react";
 import type { TemaEstudio } from "@/lib/estudio";
 import type { DondeEncolar } from "@/lib/estudio-lista";
+import { duracionEscuchable } from "@/lib/estudio-recorte";
 import { formatDuracion } from "@/lib/estudio-reglas";
 import { Portada, type Reproductor } from "./_Reproductor";
 
@@ -217,7 +218,7 @@ type MenuProps = {
 const opcion = "flex w-full items-center gap-3 rounded-2xl px-3 py-3.5 text-left font-semibold text-white hover:bg-white/5";
 
 export function MenuTema({ tema, enCola, onEncolar, onQuitar, onEditar, onCerrar }: MenuProps) {
-  const datos = [tema.genero, formatDuracion(tema.duracionSeg), escuchasTexto(tema.escuchas)].filter(Boolean).join(" · ");
+  const datos = [tema.genero, formatDuracion(duracionEscuchable(tema)), escuchasTexto(tema.escuchas)].filter(Boolean).join(" · ");
   return (
     <Hoja
       titulo={

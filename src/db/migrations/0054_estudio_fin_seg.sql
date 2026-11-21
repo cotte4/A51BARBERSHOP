@@ -1,0 +1,1 @@
+ALTER TABLE "estudio_temas" ADD COLUMN "fin_seg" real;

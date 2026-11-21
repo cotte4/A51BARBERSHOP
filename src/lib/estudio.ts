@@ -55,7 +55,10 @@ export type TemaEstudio = {
   id: string;
   titulo: string;
   genero: string | null;
+  /** Lo que dura el archivo. Lo que se escucha puede ser menos: ver `finSeg`. */
   duracionSeg: number | null;
+  /** Recorte del final: el segundo donde termina (null = sin recorte). */
+  finSeg: number | null;
   tienePortada: boolean;
   /** Veces que sonó (de los dos), ver src/lib/estudio-lista.ts. */
   escuchas: number;
@@ -68,6 +71,7 @@ export async function listarTemas(): Promise<TemaEstudio[]> {
       titulo: estudioTemas.titulo,
       genero: estudioTemas.genero,
       duracionSeg: estudioTemas.duracionSeg,
+      finSeg: estudioTemas.finSeg,
       portadaPathname: estudioTemas.portadaPathname,
       escuchas: count(estudioEscuchas.id),
     })
