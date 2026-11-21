@@ -1,7 +1,7 @@
 "use client";
 
 import { FICHAS, type ModeloNave } from "@/lib/estudio-naves";
-import { colorAyudaCss, NOMBRE_AYUDA, type TipoAyuda } from "./_naveAyudas";
+import { colorAyudaCss, NOMBRE_AYUDA, type AyudaTemporal } from "./_naveAyudas";
 import type { EstadoJuego, RecordJuego, RivalJuego } from "./_naveJuego";
 
 // El marcador del jueguito de la nave: vidas, puntos, multiplicador y racha arriba; abajo de eso,
@@ -108,7 +108,7 @@ function Leyenda({ estrella, peligro }: { estrella: string; peligro: string }) {
         <CapsulaIcon />
         <span className="w-5 shrink-0" aria-hidden="true" />
         <span className="text-sm text-zinc-200">
-          <span className="font-semibold text-white">Cápsula:</span> escudo, imán o láser
+          <span className="font-semibold text-white">Cápsula:</span> una ayuda, una vida o una bomba
         </span>
       </li>
     </ul>
@@ -141,7 +141,7 @@ function LaserIcon({ className = "h-5 w-5" }: { className?: string }) {
   );
 }
 
-function AyudaIcon({ tipo, className }: { tipo: TipoAyuda; className?: string }) {
+function AyudaIcon({ tipo, className }: { tipo: AyudaTemporal; className?: string }) {
   if (tipo === "escudo") return <EscudoIcon className={className} lleno />;
   if (tipo === "iman") return <ImanIcon className={className} />;
   return <LaserIcon className={className} />;
@@ -181,7 +181,7 @@ type Props = {
 };
 
 export default function Marcador({ estado, sonando, rival: rivalProp, desbloqueos, onSalir, onOtraVez, onHangar, onPausa }: Props) {
-  const { puntos, vidas, multiplicador, nivel, racha, temas, pausa, leyenda, record, termino, recordNuevo, modelo, ayuda, escudoListo, jefe } = estado;
+  const { puntos, vidas, multiplicador, nivel, racha, temas, pausa, leyenda, record, termino, recordNuevo, modelo, ayudas, escudoListo, jefe } = estado;
   const rival = rivalProp === undefined ? estado.rival : rivalProp;
   const ficha = FICHAS[modelo];
   const leGana = rival !== null && puntos > rival.puntos;
@@ -247,28 +247,34 @@ export default function Marcador({ estado, sonando, rival: rivalProp, desbloqueo
               <p className="text-[11px] leading-tight text-zinc-400 drop-shadow">Tu récord: {lineaRecord(record)}</p>
             ) : null}
 
-            {ayuda ? (
-              <div
-                role="status"
-                className="flex items-center gap-2 rounded-full border border-white/10 bg-zinc-950/60 py-1 pl-2 pr-3 backdrop-blur"
-                style={{ color: colorAyudaCss(ayuda.tipo) }}
-              >
-                <AyudaIcon tipo={ayuda.tipo} className="h-4 w-4" />
-                <span className="text-xs font-semibold text-zinc-100">{NOMBRE_AYUDA[ayuda.tipo]}</span>
-                <span className="h-1.5 w-14 overflow-hidden rounded-full bg-white/10" aria-hidden="true">
-                  <span
-                    className="block h-full origin-left rounded-full transition-transform duration-300 ease-linear"
-                    style={{ transform: `scaleX(${Math.max(0, Math.min(1, ayuda.resta))})`, background: "currentColor" }}
-                  />
-                </span>
+            {ayudas.length > 0 ? (
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {ayudas.map((ayuda) => (
+                  <div
+                    key={ayuda.tipo}
+                    role="status"
+                    className="flex items-center gap-2 rounded-full border border-white/10 bg-zinc-950/60 py-1 pl-2 pr-3 backdrop-blur"
+                    style={{ color: colorAyudaCss(ayuda.tipo) }}
+                  >
+                    <AyudaIcon tipo={ayuda.tipo} className="h-4 w-4" />
+                    {/* Con una sola va el nombre; con varias, el ícono alcanza y entran en una fila. */}
+                    {ayudas.length === 1 ? <span className="text-xs font-semibold text-zinc-100">{NOMBRE_AYUDA[ayuda.tipo]}</span> : <span className="sr-only">{NOMBRE_AYUDA[ayuda.tipo]}</span>}
+                    <span className="h-1.5 w-10 overflow-hidden rounded-full bg-white/10" aria-hidden="true">
+                      <span
+                        className="block h-full origin-left rounded-full transition-transform duration-300 ease-linear"
+                        style={{ transform: `scaleX(${Math.max(0, Math.min(1, ayuda.resta))})`, background: "currentColor" }}
+                      />
+                    </span>
+                  </div>
+                ))}
               </div>
             ) : null}
 
             {jefe ? (
               <div className="w-full max-w-[16rem]" role="status" aria-label={`Jefe: ${Math.round(jefe.vida * 100)}% de vida`}>
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-red-300">Jefe</span>
-                  <span className="text-[11px] text-zinc-300 drop-shadow">{jefe.rompible ? "¡Rompelo a tiros!" : "Aguantá, se va solo"}</span>
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-red-300">{jefe.numero > 1 ? `Jefe ${jefe.numero}` : "Jefe"}</span>
+                  <span className="text-[11px] text-zinc-300 drop-shadow">{jefe.rompible ? "¡Rompelo a tiros y a estrellas!" : "Agarrá estrellas: le pegan"}</span>
                 </div>
                 <div className="mt-1 h-2 overflow-hidden rounded-full border border-red-500/35 bg-red-500/10">
                   <div className="h-full origin-left rounded-full bg-[#ff3b3b] transition-transform duration-300" style={{ transform: `scaleX(${Math.max(0, Math.min(1, jefe.vida))})` }} />

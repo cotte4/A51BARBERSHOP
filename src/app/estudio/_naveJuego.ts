@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { FICHAS, NAVE_INICIAL, type Habilidad, type ModeloNave } from "@/lib/estudio-naves";
-import { COLOR_AYUDA, crearBurbuja, crearCampoIman, crearCapsula, crearLaserJuego, NOMBRE_AYUDA, RADIO_CAPSULA, TIPOS_AYUDA, type TipoAyuda } from "./_naveAyudas";
+import { AYUDAS_TEMPORALES, COLOR_AYUDA, crearBurbuja, crearCampoIman, crearCapsula, crearLaserJuego, NOMBRE_AYUDA, RADIO_CAPSULA, type AyudaTemporal, type TipoAyuda } from "./_naveAyudas";
 import { crearChispas } from "./_naveChispas";
 import { crearDrones, crearEscoltas } from "./_naveEscoltas";
 import { COLOR_NAVE, MEDIDAS_NAVE } from "./_naveFlota";
@@ -33,9 +33,13 @@ export type { TipoAyuda } from "./_naveAyudas";
 // - Cada nave trae su habilidad (FICHAS): el trompo un escudo que se recarga, el anillo un imán, el
 //   cigarro es más finita, el triángulo tira láser cada 4 bombos, el enjambre lleva dos drones.
 // - Ayudas que se agarran (cápsulas): escudo, imán y láser por DURA_AYUDA segundos, más fuertes que
-//   las habilidades. Salen a veces en los redoblantes y en los drops.
+//   las habilidades; se acumulan (se pueden tener las tres) y agarrar la misma renueva el tiempo.
+//   Otras dos pasan al agarrarlas: vida (devuelve una) y bomba (rompe todo lo que viene y lo cuenta
+//   como esquivado). Salen a veces en los redoblantes y en los drops.
 // - En el drop viene el jefe (_naveJefe.ts): tira patrones al ritmo; aguantarlo sin chocar da premio
-//   y romperlo a tiros (con láser) da el premio grande. Mientras está, no hay lluvia.
+//   y romperlo da el premio grande. Le pega cualquier nave: cada estrella que agarrás mientras pelea
+//   sale disparada contra él (con cada patrón viene una), y el láser y la bomba también. Cada jefe
+//   roto hace más duro al siguiente (y vale más) y deja una cápsula. Mientras está, no hay lluvia.
 // - Con racha alta se suman dos escoltas que agarran estrellas; si chocás, se van.
 //
 // Fotosensibilidad: el choque no titila. La nave queda con un escudo tenue que se apaga de a poco,
@@ -83,12 +87,12 @@ export type EstadoJuego = {
   /** Se perdió la última vida: queda el cartel del final. */
   termino: boolean;
   recordNuevo: boolean;
-  /** La ayuda que agarraste y cuánto le queda (1 → 0). */
-  ayuda: { tipo: TipoAyuda; resta: number } | null;
+  /** Las ayudas que tenés prendidas y cuánto le queda a cada una (1 → 0). */
+  ayudas: { tipo: AyudaTemporal; resta: number }[];
   /** Solo el trompo: si el escudo está cargado. null = esta nave no tiene escudo. */
   escudoListo: boolean | null;
-  /** El jefe del drop mientras está: su vida (1 → 0) y si se le puede pegar (con láser). */
-  jefe: { vida: number; rompible: boolean } | null;
+  /** El jefe del drop mientras está: su vida (1 → 0), si tenés láser para pegarle y qué número de jefe es. */
+  jefe: { vida: number; rompible: boolean; numero: number } | null;
 };
 
 export type EventosJuego = {
@@ -173,12 +177,17 @@ const GRACIA = 0.5;
 const LASER_ENTRE = 0.5;
 /** Cuánta vida le saca al jefe cada tiro: el del triángulo pega más fuerte pero tira cada 4 bombos. */
 const DANO_LASER = { habilidad: 0.25, ayuda: 0.12 };
+/** Cada estrella agarrada mientras pelea el jefe le pega esto; la bomba, esto otro. */
+const DANO_ESTRELLA = 0.2;
+const DANO_BOMBA = 0.3;
+/** Cada jefe roto hace que al siguiente todo le pegue menos (dividido por 1 + esto por jefe roto). */
+const DUREZA_POR_JEFE = 0.4;
 const PREMIO_JEFE = { aguantar: 100, romper: 300 };
 /** El jefe no viene en los primeros segundos ni dos veces seguidas: si no, el drop es lluvia. */
 const JEFE_DESDE = 12;
 const JEFE_CADA = 25;
 /** Tiempo mínimo entre cápsulas (de juego). */
-const CAPSULA_CADA = 12;
+const CAPSULA_CADA = 10;
 /** Imán: hasta dónde llega (radio) y cuánto acerca (unidades por segundo), en la compu. */
 const IMAN = { habilidad: { radio: 3.4, fuerza: 5 }, ayuda: { radio: 6.5, fuerza: 12 } };
 /** El destello en cruz de la estrella, en radios de la estrella: gira despacio y respira apenas. */
@@ -439,7 +448,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     rival: null,
     termino: false,
     recordNuevo: false,
-    ayuda: null,
+    ayudas: [],
     escudoListo: null,
     jefe: null,
   };
@@ -464,7 +473,16 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
   let habilidad: Habilidad = FICHAS[NAVE_INICIAL].habilidad;
   /** Ya se avisó el resultado de esta partida (alTerminar va una sola vez). */
   let reportado = true;
-  let ayuda: { tipo: TipoAyuda; hasta: number } | null = null;
+  /** Hasta cuándo (del reloj del juego) dura cada ayuda temporal. */
+  const hastaAyuda: Record<AyudaTemporal, number> = { escudo: -Infinity, iman: -Infinity, laser: -Infinity };
+  const tiene = (tipo: AyudaTemporal) => reloj < hastaAyuda[tipo];
+  const apagarAyudas = () => {
+    for (const tipo of AYUDAS_TEMPORALES) hastaAyuda[tipo] = -Infinity;
+    estado.ayudas = [];
+  };
+  /** Jefes que vinieron y jefes que rompiste en esta partida. */
+  let jefesVistos = 0;
+  let jefesRotos = 0;
   let escudoListo = false;
   let recargaEscudo = 0;
   let bombos = 0;
@@ -504,11 +522,13 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     estado.multiplicador = Math.min(MULTIPLICADOR_MAX, 1 + Math.floor(estado.racha / RACHA_POR_NIVEL)) + estado.nivel;
   };
 
-  const tieneLaser = () => habilidad === "laser" || ayuda?.tipo === "laser";
-  const imanActual = () => (ayuda?.tipo === "iman" ? IMAN.ayuda : habilidad === "iman" ? IMAN.habilidad : null);
+  const tieneLaser = () => habilidad === "laser" || tiene("laser");
+  const imanActual = () => (tiene("iman") ? IMAN.ayuda : habilidad === "iman" ? IMAN.habilidad : null);
   const ponerJefe = () => {
-    estado.jefe = jefeEnCurso ? { vida: jefe.vida, rompible: tieneLaser() } : null;
+    estado.jefe = jefeEnCurso ? { vida: jefe.vida, rompible: tieneLaser(), numero: jefesVistos } : null;
   };
+  /** Cuánto aguanta este jefe: todo le pega dividido por esto. */
+  const dureza = () => 1 + jefesRotos * DUREZA_POR_JEFE;
   /** Con el jefe en pantalla todo nace adelante de él (si no, lo atravesaría). */
   const zNace = () => (jefe.presente ? Z_JEFE + 4 : Z_NACE);
 
@@ -586,11 +606,23 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
 
   const puedeCapsula = () => !capsula.activa && !estado.termino && jugado > 8 && jugado - ultimaCapsula > CAPSULA_CADA;
 
-  /** Una cápsula de ayuda (si no se pide un tipo, cualquiera menos la que ya tenés). */
+  /**
+   * Qué trae la próxima cápsula: una temporal que no tengas prendida (o cualquiera, si tenés todas), o
+   * una bomba; y una vida solo si te falta alguna (con una sola, más seguido).
+   */
+  const elegirCapsula = (): TipoAyuda => {
+    const libres = AYUDAS_TEMPORALES.filter((t) => !tiene(t));
+    const opciones: TipoAyuda[] = [...(libres.length > 0 ? libres : AYUDAS_TEMPORALES), "bomba"];
+    if (estado.vidas < VIDAS) opciones.push("vida");
+    if (estado.vidas === 1) opciones.push("vida");
+    return elegir(opciones);
+  };
+
+  /** Una cápsula de ayuda (si no se pide un tipo, la elige `elegirCapsula`). */
   const lanzarCapsula = (x: number, y: number, tipo?: TipoAyuda) => {
     capsula.activa = true;
     capsula.paso = false;
-    capsula.tipo = tipo ?? elegir(TIPOS_AYUDA.filter((t) => t !== ayuda?.tipo));
+    capsula.tipo = tipo ?? elegirCapsula();
     capsula.fase = azar(0, Math.PI * 2);
     capsula.pos.set(x, y, zNace());
     capsula.vel = 15 * (1 + (aceleron() - 1) * 0.5);
@@ -602,11 +634,20 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     lanzarCapsula(azar(-c.x, c.x) * 0.75, azar(c.abajo, c.arriba) * 0.75, tipo);
   };
 
+  /** Qué pasa al agarrar una cápsula. `explotarBomba` está más abajo (usa lo del jefe). */
   const activarAyuda = (tipo: TipoAyuda) => {
-    ayuda = { tipo, hasta: reloj + DURA_AYUDA };
-    estado.ayuda = { tipo, resta: 1 };
+    if (tipo === "vida") {
+      estado.vidas = Math.min(VIDAS, estado.vidas + 1);
+      eventos.alSumar("¡Vida!", donde.copy(nave));
+    } else if (tipo === "bomba") {
+      explotarBomba();
+    } else {
+      // Se suma a las que ya tenés; si es la misma, vuelve a durar entera. El marcador se entera en el
+      // próximo cuadro (ver "Tiempos" en actualizar).
+      hastaAyuda[tipo] = reloj + DURA_AYUDA;
+      eventos.alSumar(`¡${NOMBRE_AYUDA[tipo]}!`, donde.copy(nave));
+    }
     if (jefeEnCurso) ponerJefe();
-    eventos.alSumar(`¡${NOMBRE_AYUDA[tipo]}!`, donde.copy(nave));
     avisar();
   };
 
@@ -642,8 +683,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
       jefeEnCurso = false;
       estado.jefe = null;
     }
-    ayuda = null;
-    estado.ayuda = null;
+    apagarAyudas();
     escoltas.echar(reloj);
     reportar();
   };
@@ -672,7 +712,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
 
   /** Un meteorito te iba a pegar: primero la ayuda, después la habilidad, y si no, el choque. */
   const recibirGolpe = (roca: Roca) => {
-    if (ayuda?.tipo === "escudo") {
+    if (tiene("escudo")) {
       burbuja.golpe(roca.pos);
       absorber(roca, "¡Escudo!", COLOR_AYUDA.escudo);
       return;
@@ -728,13 +768,51 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
   };
 
   const romperJefe = () => {
-    const premio = PREMIO_JEFE.romper * estado.multiplicador;
+    // Cada jefe vale más que el anterior (y el que viene aguanta más).
+    const premio = PREMIO_JEFE.romper * (1 + jefesRotos) * estado.multiplicador;
+    jefesRotos++;
     estado.puntos += premio;
     jefeEnCurso = false;
     estado.jefe = null;
     ultimoJefe = jugado;
     eventos.alSumar(`¡Jefe roto! +${premio}`, donde.copy(jefe.posicion));
+    // Deja una cápsula: una vida si te falta alguna, si no lo que toque.
+    if (!capsula.activa) lanzarCapsulaSuelta(estado.vidas < VIDAS ? "vida" : undefined);
   };
+
+  /** Algo le pegó al jefe (una estrella, la bomba): el daño se achica con su dureza. */
+  const pegarAlJefe = (dano: number) => {
+    jefe.blanco(punto);
+    if (jefe.golpear(dano / dureza(), punto, reloj)) romperJefe();
+    else ponerJefe();
+  };
+
+  /** Una estrella agarrada mientras pelea el jefe sale disparada contra él, desde donde se agarró. */
+  const dispararEstrella = (desde: THREE.Vector3) => {
+    laser.disparar(origen.copy(desde), jefe.blanco(punto), colorLaser.copy(materialOrbe.color), reloj, escalaNave);
+    if (jefe.golpear(DANO_ESTRELLA / dureza(), punto, reloj)) romperJefe();
+    else ponerJefe();
+  };
+
+  /**
+   * La bomba: rompe todo lo que viene (chispas chicas, sin fogonazo) y lo cuenta como esquivado, de
+   * una: suma a la racha y a los puntos. Si está el jefe, también le pega.
+   */
+  function explotarBomba() {
+    let rotas = 0;
+    for (const roca of pool) {
+      if (!roca.activa || roca.paso) continue;
+      roca.activa = false;
+      rotas++;
+      chispas.explotar(roca.pos, { cantidad: 8, color: tmpColor.set(COLOR_AYUDA.bomba), velocidad: 5 * escalaNave, dura: 0.7, tam: 0.7 * escalaNave, radio: roca.radio * 0.6, blanco: 0.25 });
+    }
+    estado.racha += rotas;
+    ponerMultiplicador();
+    const suma = rotas * estado.multiplicador;
+    estado.puntos += suma;
+    eventos.alSumar(suma > 0 ? `¡Bomba! +${suma}` : "¡Bomba!", donde.copy(nave));
+    if (jefeEnCurso && jefe.peleando) pegarAlJefe(DANO_BOMBA);
+  }
 
   /** El meteorito más cercano adelante de la nave (que ya se ve y todavía no llegó). */
   const rocaParaLaser = (): Roca | null => {
@@ -763,14 +841,14 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
   /** Un tiro de láser: al meteorito que te amenaza, si no al jefe, si no al más cercano. */
   const dispararLaser = () => {
     if (reloj - ultimoLaser < LASER_ENTRE || estado.termino) return;
-    const deAyuda = ayuda?.tipo === "laser";
+    const deAyuda = tiene("laser");
     colorLaser.set(deAyuda ? COLOR_AYUDA.laser : COLOR_NAVE.triangulo);
     origen.set(nave.x, nave.y + 0.1 * escalaNave, nave.z - 0.5 * escalaNave);
     const roca = rocaParaLaser();
     if (jefe.peleando && jefeEnCurso && (!roca || !amenaza(roca))) {
       jefe.blanco(punto);
       laser.disparar(origen, punto, colorLaser, reloj, escalaNave);
-      if (jefe.golpear(deAyuda ? DANO_LASER.ayuda : DANO_LASER.habilidad, punto, reloj)) romperJefe();
+      if (jefe.golpear((deAyuda ? DANO_LASER.ayuda : DANO_LASER.habilidad) / dureza(), punto, reloj)) romperJefe();
       else ponerJefe();
       avisar();
     } else if (roca) {
@@ -789,8 +867,9 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     bombosJefe = 0;
     disparosJefe = 0;
     ultimoJefe = jugado;
+    jefesVistos++;
     ponerJefe();
-    eventos.alSumar("¡Viene el jefe!", donde.copy(nave));
+    eventos.alSumar(jefesVistos > 1 ? `¡Viene el jefe ${jefesVistos}!` : "¡Viene el jefe!", donde.copy(nave));
     // El drop da una mano: a veces una cápsula, con láser más seguido si no tenés con qué pegarle.
     if (!capsula.activa && Math.random() < 0.6) lanzarCapsulaSuelta(!tieneLaser() && Math.random() < 0.6 ? "laser" : undefined);
     avisar();
@@ -807,6 +886,8 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     if (bombosJefe % cada === 1) {
       const cuantos = patronJefe(disparosJefe++, nave, campo(), escalaNave, objetivos);
       for (let i = 0; i < cuantos; i++) lanzarDesde(boca, objetivos[i].x, objetivos[i].y, m);
+      // Con cada patrón viene una estrella: es la munición contra él.
+      lanzarOrbeSuelto();
     } else if (extras() >= 2 && Math.random() < 0.5) {
       const c = campo();
       const error = 1.7 * escalaNave;
@@ -863,7 +944,9 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
       invulnerableHasta = -Infinity;
       graciaHasta = -Infinity;
       reportado = false;
-      ayuda = null;
+      apagarAyudas();
+      jefesVistos = 0;
+      jefesRotos = 0;
       escudoListo = habilidad === "escudo";
       recargaEscudo = 0;
       bombos = 0;
@@ -891,7 +974,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
         modelo,
         termino: false,
         recordNuevo: false,
-        ayuda: null,
+        ayudas: [],
         escudoListo: habilidad === "escudo" ? true : null,
         jefe: null,
       });
@@ -943,7 +1026,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     alGolpear: (fuerza: number, m: Musica) => {
       if (!activo || pausa || estado.termino || jugado < CALMA_INICIAL) return;
       bombos++;
-      if (tieneLaser() && bombos % (ayuda?.tipo === "laser" ? 1 : 4) === 0) dispararLaser();
+      if (tieneLaser() && bombos % (tiene("laser") ? 1 : 4) === 0) dispararLaser();
       if (jefe.presente) {
         if (jefe.peleando) dispararJefe(m);
         return;
@@ -1044,18 +1127,19 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
       const avisoMarca = 25 * aceleron();
 
       // ————— Tiempos: la ayuda que se acaba y el escudo del trompo que se recarga —————
-      if (ayuda) {
-        const resta = (ayuda.hasta - reloj) / DURA_AYUDA;
-        if (resta <= 0) {
-          ayuda = null;
-          estado.ayuda = null;
-          if (jefeEnCurso) ponerJefe();
-          avisar();
-        } else if (estado.ayuda && estado.ayuda.resta - resta >= 0.04) {
-          // De a pasitos (no en cada cuadro): la barrita del marcador anima el resto con CSS.
-          estado.ayuda = { tipo: ayuda.tipo, resta };
-          avisar();
-        }
+      // El marcador se entera cuando cambia cuáles hay, cuando una se renueva y, mientras se gastan, de
+      // a pasitos (no en cada cuadro): la barrita anima el resto con CSS.
+      const prendidas = AYUDAS_TEMPORALES.filter(tiene);
+      let cambiaronAyudas = prendidas.length !== estado.ayudas.length;
+      for (let i = 0; i < prendidas.length && !cambiaronAyudas; i++) {
+        const vista = estado.ayudas[i];
+        const resta = (hastaAyuda[prendidas[i]] - reloj) / DURA_AYUDA;
+        cambiaronAyudas = vista.tipo !== prendidas[i] || vista.resta - resta >= 0.04 || resta > vista.resta;
+      }
+      if (cambiaronAyudas) {
+        estado.ayudas = prendidas.map((tipo) => ({ tipo, resta: (hastaAyuda[tipo] - reloj) / DURA_AYUDA }));
+        if (jefeEnCurso) ponerJefe();
+        avisar();
       }
       if (habilidad === "escudo" && !escudoListo && !estado.termino && reloj >= recargaEscudo) {
         escudoListo = true;
@@ -1143,6 +1227,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
               const suma = 5 * estado.multiplicador;
               estado.puntos += suma;
               eventos.alSumar(`+${suma}`, donde.copy(escolta ?? nave));
+              if (jefeEnCurso && jefe.peleando) dispararEstrella(donde);
               avisar();
               continue;
             }
@@ -1237,8 +1322,8 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
       escoltas.actualizar(m, reloj, dt, nave, escalaNave, habilidad === "drones" ? rx + 1.6 * escalaNave : rx);
       if (habilidad === "drones") drones.actualizar(reloj, dt, nave, escalaNave, rx);
 
-      const escudoAyuda = ayuda?.tipo === "escudo";
-      const restaAyuda = ayuda ? (ayuda.hasta - reloj) / DURA_AYUDA : 0;
+      const escudoAyuda = tiene("escudo");
+      const restaAyuda = escudoAyuda ? (hastaAyuda.escudo - reloj) / DURA_AYUDA : 0;
       // El de la ayuda se va apagando en su último segundo y medio (sin titilar: avisa que se acaba).
       burbuja.meta = escudoAyuda ? 0.5 + 0.5 * THREE.MathUtils.clamp(restaAyuda / 0.19, 0, 1) : habilidad === "escudo" && escudoListo && !estado.termino ? 0.55 : 0;
       metaBurbuja.set(escudoAyuda ? COLOR_AYUDA.escudo : COLOR_NAVE.trompo).lerp(BLANCO, 0.25);
@@ -1246,7 +1331,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
       burbuja.actualizar(dt, reloj, nave, control.radio * BURBUJA[modelo].x, control.radio * BURBUJA[modelo].y, colorBurbuja);
 
       const iman = imanActual();
-      const imanAyuda = ayuda?.tipo === "iman";
+      const imanAyuda = tiene("iman");
       campoIman.meta = imanAyuda ? 1 : iman && !estado.termino ? 0.45 : 0;
       metaIman.set(imanAyuda ? COLOR_AYUDA.iman : COLOR_NAVE.anillo);
       colorIman.lerp(metaIman, Math.min(1, dt * 6));

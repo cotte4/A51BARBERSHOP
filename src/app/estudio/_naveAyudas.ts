@@ -9,7 +9,11 @@ import { conBorde } from "./_naveMateriales";
 // Fotosensibilidad: la burbuja entra y sale con rampas (nunca de un cuadro al otro), el campo del
 // imán es tenue y gira lento, y el láser es finito y lo limita el juego a 2 por segundo.
 
-export const TIPOS_AYUDA = ["escudo", "iman", "laser"] as const;
+/** Las que duran un rato (y se pueden tener varias a la vez). */
+export const AYUDAS_TEMPORALES = ["escudo", "iman", "laser"] as const;
+export type AyudaTemporal = (typeof AYUDAS_TEMPORALES)[number];
+/** Todo lo que puede traer una cápsula: las temporales, y dos que pasan al agarrarlas (vida y bomba). */
+export const TIPOS_AYUDA = [...AYUDAS_TEMPORALES, "vida", "bomba"] as const;
 export type TipoAyuda = (typeof TIPOS_AYUDA)[number];
 
 /**
@@ -20,12 +24,16 @@ export const COLOR_AYUDA: Record<TipoAyuda, number> = {
   escudo: 0x5ad8ff,
   iman: 0xff5ad1,
   laser: 0xffd84a,
+  vida: 0x8cff59,
+  bomba: 0xff7a3a,
 };
 
 export const NOMBRE_AYUDA: Record<TipoAyuda, string> = {
   escudo: "Escudo",
   iman: "Imán",
   laser: "Láser",
+  vida: "Vida",
+  bomba: "Bomba",
 };
 
 /** El color de la ayuda para CSS ("#5ad8ff"). */
@@ -51,7 +59,16 @@ function crearNucleos(): Record<TipoAyuda, THREE.BufferGeometry> {
   piezasIman.forEach((g) => g.dispose());
   // Láser: un rombo largo, como un haz congelado.
   const laser = new THREE.OctahedronGeometry(0.15, 0).scale(1.9, 0.55, 0.55);
-  return { escudo, iman, laser };
+  // Vida: una cruz gruesa.
+  const brazos = [new THREE.BoxGeometry(0.34, 0.12, 0.12), new THREE.BoxGeometry(0.12, 0.34, 0.12)];
+  const vida = mergeGeometries(brazos);
+  brazos.forEach((g) => g.dispose());
+  // Bomba: una bola con su mecha.
+  const piezasBomba = [new THREE.SphereGeometry(0.15, 14, 10).translate(0, -0.03, 0), new THREE.CylinderGeometry(0.035, 0.035, 0.12, 8).translate(0.05, 0.15, 0).rotateZ(-0.35)];
+  piezasBomba.forEach((g) => g.deleteAttribute("uv"));
+  const bomba = mergeGeometries(piezasBomba);
+  piezasBomba.forEach((g) => g.dispose());
+  return { escudo, iman, laser, vida, bomba };
 }
 
 /**
