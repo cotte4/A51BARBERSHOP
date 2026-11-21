@@ -181,7 +181,7 @@ type Props = {
 };
 
 export default function Marcador({ estado, sonando, rival: rivalProp, desbloqueos, onSalir, onOtraVez, onHangar, onPausa }: Props) {
-  const { puntos, vidas, multiplicador, racha, temas, pausa, leyenda, record, termino, recordNuevo, modelo, ayuda, escudoListo, jefe } = estado;
+  const { puntos, vidas, multiplicador, nivel, racha, temas, pausa, leyenda, record, termino, recordNuevo, modelo, ayuda, escudoListo, jefe } = estado;
   const rival = rivalProp === undefined ? estado.rival : rivalProp;
   const ficha = FICHAS[modelo];
   const leGana = rival !== null && puntos > rival.puntos;
@@ -210,13 +210,13 @@ export default function Marcador({ estado, sonando, rival: rivalProp, desbloqueo
           </div>
           <div className="flex flex-col items-center" aria-live="polite">
             <p className="font-display text-5xl font-bold leading-none tabular-nums text-white drop-shadow-[0_0_18px_rgba(140,255,89,0.5)]">{puntos}</p>
-            {racha > 0 || temas > 1 ? (
+            {racha > 0 || temas > 1 || nivel > 0 ? (
               <div className="mt-1.5 flex items-center gap-1.5">
                 {multiplicador > 1 ? (
                   <span className="rounded-full bg-[#8cff59] px-2 py-0.5 text-xs font-bold tabular-nums text-[#07130a]">×{multiplicador}</span>
                 ) : null}
                 <span className="text-xs font-semibold tabular-nums text-zinc-300 drop-shadow">
-                  {[racha > 0 ? `Racha ${racha}` : null, temas > 1 ? `Tema ${temas}` : null].filter(Boolean).join(" · ")}
+                  {[nivel > 0 ? `Nivel ${nivel + 1}` : null, racha > 0 ? `Racha ${racha}` : null, temas > 1 ? `Tema ${temas}` : null].filter(Boolean).join(" · ")}
                 </span>
               </div>
             ) : null}

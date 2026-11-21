@@ -18,6 +18,10 @@ export type { TipoAyuda } from "./_naveAyudas";
 // multiplica. La racha también llama más meteoritos: cuanto mejor vas, más denso se pone (y un
 // choque la corta, así que se equilibra solo). Tres choques y se termina.
 //
+// Niveles: cada NIVEL_CADA segundos de juego sube uno. Cada nivel acelera los meteoritos (hasta
+// VELOCIDAD_MAX: más que eso no da tiempo a reaccionar) y suma 1 al multiplicador, sin tope. El nivel
+// no se pierde al chocar; la parte de la racha sí.
+//
 // Meteoritos y estrellas tienen los colores del tema (cambian en cada drop), así que se distinguen
 // por todo lo demás: la piedra es oscura, con brasa y un halo redondo, y su marca es una señal de
 // prohibido; la estrella tiene puntas, núcleo blanco y un destello en cruz, y su marca es un blanco.
@@ -58,6 +62,8 @@ export type EstadoJuego = {
   puntos: number;
   vidas: number;
   multiplicador: number;
+  /** Cuántas veces subió la velocidad (0 al arrancar): sube solo con el tiempo de juego. */
+  nivel: number;
   /** Esquivados seguidos sin chocar. */
   racha: number;
   /** Por cuántos temas pasó la partida (arranca en 1). */
@@ -125,6 +131,10 @@ const CALMA_INICIAL = 2.5;
 /** La racha sube el multiplicador cada tantos esquivados, hasta ×4. */
 const RACHA_POR_NIVEL = 8;
 const MULTIPLICADOR_MAX = 4;
+/** Cada cuántos segundos de juego sube un nivel, cuánto acelera cada uno y hasta dónde. */
+const NIVEL_CADA = 30;
+const VELOCIDAD_POR_NIVEL = 0.1;
+const VELOCIDAD_MAX = 2;
 /** Escala de la nodriza en el juego (1,7 en el show, a la mitad jugando): con el radio del modelo da su tamaño en la compu. */
 const ESCALA_NAVE_JUEGO = 1.7 * 0.5;
 /**
@@ -419,6 +429,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     puntos: 0,
     vidas: VIDAS,
     multiplicador: 1,
+    nivel: 0,
     racha: 0,
     temas: 1,
     pausa: false,
@@ -486,6 +497,13 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     return { x: m.x * 0.85, abajo: -m.y * 0.6, arriba: m.y * 0.75 };
   };
 
+  /** Cuánto más rápido viene todo por el nivel (1 al arrancar). */
+  const aceleron = () => Math.min(VELOCIDAD_MAX, 1 + estado.nivel * VELOCIDAD_POR_NIVEL);
+  /** El multiplicador: la racha (hasta ×4, se pierde al chocar) más el nivel (no se pierde). */
+  const ponerMultiplicador = () => {
+    estado.multiplicador = Math.min(MULTIPLICADOR_MAX, 1 + Math.floor(estado.racha / RACHA_POR_NIVEL)) + estado.nivel;
+  };
+
   const tieneLaser = () => habilidad === "laser" || ayuda?.tipo === "laser";
   const imanActual = () => (ayuda?.tipo === "iman" ? IMAN.ayuda : habilidad === "iman" ? IMAN.habilidad : null);
   const ponerJefe = () => {
@@ -509,10 +527,11 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     roca.delJefe = delJefe;
     roca.giro.set(azar(0, 6), azar(0, 6), azar(0, 6));
     roca.velGiro.set(azar(-2, 2), azar(-2, 2), azar(-2, 2));
-    // Más rápido cuanto más fuerte suena, cuanto más dura la partida y cuanto más larga la racha.
-    roca.vel = delJefe
-      ? 13 + m.energia * 4 + Math.min(estado.racha, 40) * 0.06
-      : 18 + m.energia * 12 + Math.min(jugado, 90) * 0.12 + Math.min(estado.racha, 40) * 0.08;
+    // Más rápido cuanto más fuerte suena, cuanto más dura la partida y cuanto más larga la racha; y
+    // todo eso, por el acelerón del nivel.
+    roca.vel =
+      (delJefe ? 13 + m.energia * 4 + Math.min(estado.racha, 40) * 0.06 : 18 + m.energia * 12 + Math.min(jugado, 90) * 0.12 + Math.min(estado.racha, 40) * 0.08) *
+      aceleron();
     return roca;
   };
 
@@ -556,7 +575,8 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     orbe.paso = false;
     orbe.fase = azar(0, Math.PI * 2);
     orbe.pos.set(x, y, zNace());
-    orbe.vel = 16;
+    // Las estrellas aceleran la mitad que las piedras: siguen dando tiempo a ir a buscarlas.
+    orbe.vel = 16 * (1 + (aceleron() - 1) * 0.5);
   };
 
   const lanzarOrbeSuelto = () => {
@@ -573,7 +593,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     capsula.tipo = tipo ?? elegir(TIPOS_AYUDA.filter((t) => t !== ayuda?.tipo));
     capsula.fase = azar(0, Math.PI * 2);
     capsula.pos.set(x, y, zNace());
-    capsula.vel = 15;
+    capsula.vel = 15 * (1 + (aceleron() - 1) * 0.5);
     ultimaCapsula = jugado;
   };
 
@@ -631,7 +651,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
   const chocar = (roca: Roca) => {
     roca.activa = false;
     estado.racha = 0;
-    estado.multiplicador = 1;
+    ponerMultiplicador();
     estado.vidas--;
     invulnerableHasta = reloj + INVULNERABLE;
     if (jefeEnCurso) chocoConJefe = true;
@@ -676,7 +696,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
   const esquivar = (roca: Roca, cerca: boolean) => {
     const extrasAntes = extras();
     estado.racha++;
-    estado.multiplicador = Math.min(MULTIPLICADOR_MAX, 1 + Math.floor(estado.racha / RACHA_POR_NIVEL));
+    ponerMultiplicador();
     estado.puntos += estado.multiplicador;
     if (cerca) {
       estado.puntos += estado.multiplicador;
@@ -863,6 +883,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
         puntos: 0,
         vidas: VIDAS,
         multiplicador: 1,
+        nivel: 0,
         racha: 0,
         temas: 1,
         pausa: false,
@@ -1011,6 +1032,17 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
         avisar();
       }
 
+      // ————— Nivel: sube con el tiempo de juego —————
+      if (!estado.termino && Math.floor(jugado / NIVEL_CADA) > estado.nivel) {
+        const yaATope = aceleron() >= VELOCIDAD_MAX;
+        estado.nivel++;
+        ponerMultiplicador();
+        eventos.alSumar(yaATope ? `¡Nivel ${estado.nivel + 1}!` : `¡Nivel ${estado.nivel + 1}! Más rápido`, donde.copy(nave));
+        avisar();
+      }
+      // La marca de "acá cruza" se prende más lejos cuanto más rápido vienen: el aviso dura lo mismo.
+      const avisoMarca = 25 * aceleron();
+
       // ————— Tiempos: la ayuda que se acaba y el escudo del trompo que se recarga —————
       if (ayuda) {
         const resta = (ayuda.hasta - reloj) / DURA_AYUDA;
@@ -1076,7 +1108,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
 
         // La marca: se prende en los últimos ~25 metros antes del plano de la nave, donde va a cruzar.
         const falta = nave.z - roca.pos.z;
-        const prende = roca.paso ? 0 : THREE.MathUtils.clamp(1 - falta / 25, 0, 1);
+        const prende = roca.paso ? 0 : THREE.MathUtils.clamp(1 - falta / avisoMarca, 0, 1);
         tmp.position.set(roca.cruce.x, roca.cruce.y, nave.z);
         tmp.rotation.set(0, 0, 0);
         tmp.scale.setScalar((roca.radio + 0.15) * (prende > 0 ? 1.6 - prende * 0.6 : 0));

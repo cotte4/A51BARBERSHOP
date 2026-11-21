@@ -74,6 +74,20 @@ const CAMBIO_NAVE = 1.1;
  * no: de perfil se ven finitos. Se mecen con su vaivén y el toque les da unas vueltas.
  */
 const GIRA_SOLA: Record<ModeloNave, boolean> = { platillo: true, trompo: true, anillo: false, cigarro: false, triangulo: true, enjambre: true };
+/**
+ * Cómo gira cada nave jugando, según su forma (el choque no cambia: los topes están puestos para que
+ * lo que se ve no quede más chico que la elipse del choque):
+ * - redonda: se ladea hacia donde va y cabecea.
+ * - rueda (el anillo, parado de frente): dobla mostrando el costado hacia donde va.
+ * - lado (el cigarro, acostado con la nariz en +x): se da vuelta para mirar a donde va y sube o baja la nariz.
+ * - fondo (el triángulo): deja de girar; vuela con la nariz hacia el fondo y la apunta a donde va.
+ */
+type FormaVuelo = "redonda" | "rueda" | "lado" | "fondo";
+const FORMA_VUELO: Record<ModeloNave, FormaVuelo> = { platillo: "redonda", trompo: "redonda", anillo: "rueda", cigarro: "lado", triangulo: "fondo", enjambre: "redonda" };
+/** Qué tan rápido la actitud sigue a la velocidad (1/s): sin esto, el temblor del dedo sacude la nave. */
+const ACTITUD_SIGUE = 12;
+/** El cigarro se da vuelta recién cuando va decidido para el otro lado. */
+const VUELTA_DESDE = 2.5;
 const VUELTA = Math.PI * 2;
 
 /** Lo que el dedo le hace a la nodriza. Lo escribe _Nave.tsx y la nodriza lo lee en cada cuadro. */
@@ -153,6 +167,11 @@ export function crearNodriza(kit: Kit, modelo: ModeloNave = NAVE_INICIAL): Nodri
   const velocidad = new THREE.Vector3();
   const destino = new THREE.Vector3();
   const hacia = new THREE.Vector3();
+  // Jugando: la velocidad suavizada (de ahí sale la actitud), hacia qué lado mira el cigarro (1 = +x)
+  // y cuánto lleva girado para mirar ahí.
+  const actitud = new THREE.Vector2();
+  let mira = 1;
+  let giroMira = 0;
   // Al tocarla gira más rápido un rato.
   let giroExtra = 0;
   // El giro de las que giran solas, y las vueltas del toque de las que no (vuelven a quedar de frente).
@@ -261,8 +280,50 @@ export function crearNodriza(kit: Kit, modelo: ModeloNave = NAVE_INICIAL): Nodri
       velocidad.multiplyScalar(Math.exp(-freno * m.dt));
       grupo.position.addScaledVector(velocidad, m.dt);
       // Se inclina hacia donde va, como un platillo de verdad.
-      grupo.rotation.z = THREE.MathUtils.clamp(-velocidad.x * 0.04, -0.45, 0.45);
-      grupo.rotation.x = THREE.MathUtils.clamp(velocidad.y * 0.03, -0.3, 0.3);
+      let ladeo = THREE.MathUtils.clamp(-velocidad.x * 0.04, -0.45, 0.45);
+      let cabeceo = THREE.MathUtils.clamp(velocidad.y * 0.03, -0.3, 0.3);
+      let doblez = 0;
+      // Jugando gira de verdad, cada una según su forma. La velocidad se mide en "pantallas": en el celu
+      // el campo es más angosto y, sin esto, la misma pasada del dedo la movería menos.
+      const forma = FORMA_VUELO[nave.modelo];
+      const j = control.juego;
+      let narizAlFondo = 0;
+      if (j > 0.001) {
+        const medida = 1 / escalaPorAspecto(m.aspecto);
+        const sigue = Math.min(1, m.dt * ACTITUD_SIGUE);
+        actitud.x += (velocidad.x * medida - actitud.x) * sigue;
+        actitud.y += (velocidad.y * medida - actitud.y) * sigue;
+        if (actitud.x > VUELTA_DESDE) mira = 1;
+        else if (actitud.x < -VUELTA_DESDE) mira = -1;
+        giroMira += ((mira > 0 ? 0 : Math.PI) - giroMira) * Math.min(1, m.dt * 9);
+        let ladeoJuego: number;
+        let cabeceoJuego: number;
+        let doblezJuego = 0;
+        if (forma === "rueda") {
+          ladeoJuego = THREE.MathUtils.clamp(-actitud.x * 0.02, -0.2, 0.2);
+          cabeceoJuego = THREE.MathUtils.clamp(-actitud.y * 0.04, -0.4, 0.4);
+          doblezJuego = THREE.MathUtils.clamp(actitud.x * 0.05, -0.6, 0.6);
+        } else if (forma === "lado") {
+          // Acostada: girar en z es subir o bajar la nariz (para el lado que mira).
+          ladeoJuego = mira * THREE.MathUtils.clamp(actitud.y * 0.045, -0.4, 0.4);
+          cabeceoJuego = 0;
+        } else if (forma === "fondo") {
+          ladeoJuego = THREE.MathUtils.clamp(-actitud.x * 0.05, -0.7, 0.7);
+          cabeceoJuego = THREE.MathUtils.clamp(actitud.y * 0.04, -0.4, 0.4);
+          narizAlFondo = Math.PI / 2 - THREE.MathUtils.clamp(actitud.x * 0.06, -1, 1);
+        } else {
+          ladeoJuego = THREE.MathUtils.clamp(-actitud.x * 0.055, -0.6, 0.6);
+          cabeceoJuego = THREE.MathUtils.clamp(actitud.y * 0.04, -0.4, 0.4);
+        }
+        ladeo = THREE.MathUtils.lerp(ladeo, ladeoJuego, j);
+        cabeceo = THREE.MathUtils.lerp(cabeceo, cabeceoJuego, j);
+        doblez = doblezJuego * j;
+      } else {
+        actitud.set(0, 0);
+        mira = 1;
+        giroMira = 0;
+      }
+      grupo.rotation.set(cabeceo, doblez, ladeo);
       control.posicion.copy(grupo.position);
       // En un cambio, el radio pasa de una nave a la otra de a poco (el juego choca con esto).
       const mezcla = saliente ? suave(k) : 1;
@@ -283,20 +344,23 @@ export function crearNodriza(kit: Kit, modelo: ModeloNave = NAVE_INICIAL): Nodri
       const giroEntrada = saliente ? (1 - suave(llega)) * VUELTA * 2 : 0;
       vaivenDe(nave.modelo, m.reloj, 0, vaiven);
       if (GIRA_SOLA[nave.modelo]) {
-        giroLibre += m.dt * (0.3 + m.energia * 1.6 + giroExtra);
-        nave.grupo.rotation.y = giroLibre + giroEntrada;
+        // En vueltas de 0 a 2π: así, al entrar o salir del juego, el triángulo da menos de una vuelta
+        // para acomodarse (y no las que lleve acumuladas).
+        giroLibre = (giroLibre + m.dt * (0.3 + m.energia * 1.6 + giroExtra)) % VUELTA;
+        nave.grupo.rotation.y = forma === "fondo" ? THREE.MathUtils.lerp(giroLibre + giroEntrada, narizAlFondo, j) : giroLibre + giroEntrada;
       } else {
         // No gira sola: el toque le da unas vueltas y, cuando se le pasa, vuelve a quedar de frente.
         vueltaToque += m.dt * giroExtra;
         if (giroExtra < 0.5) vueltaToque += (Math.round(vueltaToque / VUELTA) * VUELTA - vueltaToque) * Math.min(1, m.dt * 2.5);
-        nave.grupo.rotation.y = vaiven.giroY * libre + vueltaToque + giroEntrada;
+        nave.grupo.rotation.y = vaiven.giroY * libre + vueltaToque + giroEntrada + (forma === "lado" ? giroMira * j : 0);
       }
       // Su forma de volar, a media escala (entera, el triángulo se saldría del aro del espectro). Jugando
       // no: la nave tiene que estar donde la ves.
       const desvio = ESCALA_NAVE * 0.5 * libre;
       nave.grupo.position.set(vaiven.x * desvio, vaiven.y * desvio, 0);
       nave.grupo.rotation.z = Math.sin(m.reloj * 0.7) * 0.06 + vaiven.giroZ * libre;
-      nave.grupo.rotation.x = 0.1;
+      // El triángulo es chato: jugando se inclina hacia la cámara para que se le vea la punta adelante.
+      nave.grupo.rotation.x = 0.1 + (forma === "fondo" ? 0.55 * j : 0);
       nave.grupo.scale.setScalar(ESCALA_NAVE * (saliente ? Math.max(0.001, conRebote(llega)) : 1));
       // Las luces son un ecualizador: cada una sigue una banda.
       nave.animar(m.reloj, m.espectro);
