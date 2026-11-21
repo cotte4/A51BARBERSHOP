@@ -2,16 +2,11 @@
 
 import { Reorder, useDragControls } from "framer-motion";
 import type { TemaEstudio } from "@/lib/estudio";
-import { formatDuracion } from "@/lib/estudio-reglas";
 import { Portada } from "./_Reproductor";
 
-// Las filas de la playlist: el puesto en el ranking, la portada, el nombre, género y escuchas, la
-// duración y el menú. En modo ordenar, cada fila se arrastra desde su manija (el resto de la fila
+// Las filas de la playlist: el puesto en el ranking, la portada, el nombre, el género y el menú (las
+// escuchas y la duración están en ese menú, no en la fila). En modo ordenar, cada fila se arrastra desde su manija (el resto de la fila
 // deja scrollear en el celu).
-
-function escuchasTexto(escuchas: number) {
-  return escuchas === 1 ? "1 escucha" : `${escuchas} escuchas`;
-}
 
 function OndasIcon() {
   return (
@@ -66,12 +61,11 @@ export function FilaTema({ tema, puesto, esActual, sonando, onTocar, onOpciones 
         className={`flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-2 text-left hover:bg-white/4 ${esActual ? "bg-white/5" : ""}`}
       >
         <Puesto puesto={puesto} sonando={esActual && sonando} />
-        <Portada tema={tema} size="sm" />
+        <Portada tema={tema} size="md" />
         <span className="min-w-0 flex-1">
-          <span className={`block truncate font-semibold ${esActual ? "text-[#8cff59]" : "text-white"}`}>{tema.titulo}</span>
-          <span className="block truncate text-sm text-zinc-400">{[tema.genero, escuchasTexto(tema.escuchas)].filter(Boolean).join(" · ")}</span>
+          <span className={`block truncate text-[17px] font-semibold ${esActual ? "text-[#8cff59]" : "text-white"}`}>{tema.titulo}</span>
+          {tema.genero ? <span className="block truncate text-sm text-zinc-500">{tema.genero}</span> : null}
         </span>
-        <span className="shrink-0 text-sm tabular-nums text-zinc-500">{formatDuracion(tema.duracionSeg)}</span>
       </button>
       <button type="button" onClick={onOpciones} aria-label={`Opciones de ${tema.titulo}`} className="rounded-full p-3 text-zinc-500 hover:text-white">
         <MasIcon />

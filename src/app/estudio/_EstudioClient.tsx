@@ -4,11 +4,12 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import type { TemaEstudio } from "@/lib/estudio";
 import type { RecordPropio, ResumenJuego } from "@/lib/estudio-juego";
-import { filtrarTemas } from "@/lib/estudio-lista";
+import { filtrarTemas, type DondeEncolar } from "@/lib/estudio-lista";
 import type { ModeloNave } from "@/lib/estudio-naves";
 import { elegirNaveAction, guardarPartidaAction, ordenarTemasAction, sumarEscuchaAction } from "./actions";
 import type { ResultadoPartida } from "./_naveJuego";
 import Cabecera from "./_Cabecera";
+import { HojaCola, MenuTema } from "./_HojaCola";
 import HojaTema from "./_HojaTema";
 import { ColaSubida, useColaSubida } from "./_ColaSubida";
 import { FilaTema, ListaOrdenable } from "./_ListaTemas";
@@ -18,7 +19,17 @@ import { esMp3 } from "./_subir";
 // three.js se baja recién con el primer play.
 const Nave = dynamic(() => import("./_Nave"), { ssr: false });
 
-type Hoja = { tipo: "nuevo"; archivo?: File } | { tipo: "editar"; tema: TemaEstudio } | null;
+type Hoja =
+  | { tipo: "nuevo"; archivo?: File }
+  | { tipo: "editar"; tema: TemaEstudio }
+  // El menú de los tres puntitos: encolar o editar.
+  | { tipo: "menu"; tema: TemaEstudio }
+  // "A continuación".
+  | { tipo: "cola" }
+  | null;
+
+// Cuánto se queda el aviso de "quedó en la cola".
+const AVISO_COLA_MS = 2200;
 
 // En la nave la barra del player se baja sola a los 3,5 s; en la compu sale al acercar el mouse abajo.
 const BARRA_SE_ESCONDE_MS = 3500;
@@ -204,6 +215,9 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
   const [guardandoOrden, empezarGuardado] = useTransition();
   const [avisoOrden, setAvisoOrden] = useState<string | null>(null);
   const cerrarHoja = useCallback(() => setHoja(null), []);
+  const abrirCola = useCallback(() => setHoja({ tipo: "cola" }), []);
+  const [avisoCola, setAvisoCola] = useState<string | null>(null);
+  const avisoColaRef = useRef<number | null>(null);
   const { agregar } = cola;
 
   if (reproductor.sonando && !yaSono) setYaSono(true);
@@ -333,6 +347,7 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
   useEffect(
     () => () => {
       if (esconderRef.current !== null) window.clearTimeout(esconderRef.current);
+      if (avisoColaRef.current !== null) window.clearTimeout(avisoColaRef.current);
     },
     []
   );
@@ -357,6 +372,14 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
       if (resultado.ok) setOrdenando(null);
       else setAvisoOrden(resultado.mensaje ?? "No se pudo guardar el orden.");
     });
+  };
+
+  const encolarTema = (tema: TemaEstudio, donde: DondeEncolar) => {
+    reproductor.encolar(tema.id, donde);
+    setHoja(null);
+    setAvisoCola(donde === "sigue" ? `Sigue: ${tema.titulo}` : `Al final de la cola: ${tema.titulo}`);
+    if (avisoColaRef.current !== null) window.clearTimeout(avisoColaRef.current);
+    avisoColaRef.current = window.setTimeout(() => setAvisoCola(null), AVISO_COLA_MS);
   };
 
   const actual = reproductor.actual;
@@ -511,7 +534,7 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
                       esActual={actual?.id === tema.id}
                       sonando={reproductor.sonando}
                       onTocar={() => reproductor.reproducir(tema.id, idsVisibles)}
-                      onOpciones={() => setHoja({ tipo: "editar", tema })}
+                      onOpciones={() => setHoja({ tipo: "menu", tema })}
                     />
                   ))}
                 </ul>
@@ -564,7 +587,17 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
         onMostrar={mostrarBarra}
         onSostener={sostenerBarra}
         sinManija={jugando}
+        onCola={abrirCola}
       />
+
+      <p
+        role="status"
+        className={`pointer-events-none fixed inset-x-4 top-[max(env(safe-area-inset-top),16px)] z-[55] mx-auto w-fit max-w-full truncate rounded-full border border-[#8cff59]/30 bg-zinc-950/90 px-4 py-2 text-sm font-semibold text-[#8cff59] backdrop-blur transition-opacity duration-300 ${
+          avisoCola ? "opacity-100" : "opacity-0"
+        }`}
+      >
+        {avisoCola}
+      </p>
 
       {arrastrando ? (
         <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-6">
@@ -574,7 +607,21 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
         </div>
       ) : null}
 
-      {hoja ? (
+      {hoja?.tipo === "cola" ? <HojaCola reproductor={reproductor} temas={porId} onCerrar={cerrarHoja} /> : null}
+      {hoja?.tipo === "menu" ? (
+        <MenuTema
+          tema={hoja.tema}
+          enCola={reproductor.colaManual.includes(hoja.tema.id)}
+          onEncolar={(donde) => encolarTema(hoja.tema, donde)}
+          onQuitar={() => {
+            reproductor.quitarDeLaCola(hoja.tema.id);
+            setHoja(null);
+          }}
+          onEditar={() => setHoja({ tipo: "editar", tema: hoja.tema })}
+          onCerrar={cerrarHoja}
+        />
+      ) : null}
+      {hoja?.tipo === "nuevo" || hoja?.tipo === "editar" ? (
         <HojaTema
           key={hoja.tipo === "editar" ? hoja.tema.id : (hoja.archivo?.name ?? "nuevo")}
           modo={hoja}

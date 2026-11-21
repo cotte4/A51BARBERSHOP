@@ -2,7 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { TemaEstudio } from "@/lib/estudio";
-import { armarCola, segundosParaEscucha } from "@/lib/estudio-lista";
+import {
+  anteriorDeLaLista,
+  armarCola,
+  encolar as encolarEn,
+  proximoTema,
+  quitarDeCola,
+  reordenarCola,
+  segundosParaEscucha,
+  siguenDeLaLista,
+  type DondeEncolar,
+} from "@/lib/estudio-lista";
 import { formatDuracion } from "@/lib/estudio-reglas";
 
 const ARTISTA = "Was & Pinky";
@@ -38,6 +48,40 @@ function suscribirAleatorio(avisar: () => void) {
   };
 }
 
+// La cola manual ("Que siga" / "Al final"): es de este navegador, igual que el aleatorio.
+const CLAVE_COLA = "estudio:cola";
+const COLA_VACIA: string[] = [];
+const avisosCola = new Set<() => void>();
+let colaEnMemoria: string[] | null = null;
+
+function leerColaManual(): string[] {
+  if (colaEnMemoria !== null) return colaEnMemoria;
+  try {
+    const guardada: unknown = JSON.parse(localStorage.getItem(CLAVE_COLA) ?? "[]");
+    colaEnMemoria = Array.isArray(guardada) ? guardada.filter((id): id is string => typeof id === "string") : COLA_VACIA;
+  } catch {
+    colaEnMemoria = COLA_VACIA;
+  }
+  return colaEnMemoria;
+}
+
+function guardarColaManual(cola: string[]) {
+  colaEnMemoria = cola;
+  try {
+    localStorage.setItem(CLAVE_COLA, JSON.stringify(cola));
+  } catch {
+    // Navegación privada: queda en memoria hasta recargar.
+  }
+  avisosCola.forEach((avisar) => avisar());
+}
+
+function suscribirCola(avisar: () => void) {
+  avisosCola.add(avisar);
+  return () => {
+    avisosCola.delete(avisar);
+  };
+}
+
 function audioUrl(id: string) {
   return `/api/estudio/temas/${id}/audio`;
 }
@@ -70,7 +114,10 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
   const [duracion, setDuracion] = useState(0);
   const [contexto, setContexto] = useState<string[]>([]);
   const [cola, setCola] = useState<string[]>([]);
-  const aleatorio = useSyncExternalStore(suscribirAleatorio, leerAleatorio, () => false);
+  // El último tema que sonó de la lista: desde ahí sigue cuando la cola manual se vacía.
+  const [ancla, setAncla] = useState<string | null>(null);
+  const manualGuardada = useSyncExternalStore(suscribirCola, leerColaManual, () => COLA_VACIA);
+  const aleatorio =useSyncExternalStore(suscribirAleatorio, leerAleatorio, () => false);
   const reintentoRef = useRef(false);
   // Al recargar un link vencido, la posición se aplica recién cuando hay metadata.
   const retomarDesdeRef = useRef<number | null>(null);
@@ -92,6 +139,8 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
     if (!audio) return;
     reintentoRef.current = false;
     escuchaRef.current = { segundos: 0, ultimo: 0, contada: false };
+    // Lo que empieza a sonar sale de la cola manual, venga de donde venga.
+    if (leerColaManual().includes(id)) guardarColaManual(quitarDeCola(leerColaManual(), id));
     setActualId(id);
     setTiempo(0);
     setDuracion(0);
@@ -116,6 +165,7 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
       const nuevoContexto = lista ?? (contexto.length > 0 ? contexto : temas.map((tema) => tema.id));
       setContexto(nuevoContexto);
       setCola(armarCola(nuevoContexto, id, aleatorio));
+      setAncla(id);
       cargarYSonar(id);
     },
     [actualId, aleatorio, cargarYSonar, contexto, pausarOSeguir, temas]
@@ -132,6 +182,7 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
       if (!nuevaCola[0]) return;
       setContexto(lista);
       setCola(nuevaCola);
+      setAncla(nuevaCola[0]);
       cargarYSonar(nuevaCola[0]);
     },
     [actualId, aleatorio, cargarYSonar, pausarOSeguir]
@@ -145,28 +196,36 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
   const alternarAleatorio = useCallback(() => {
     const nuevo = !aleatorio;
     guardarAleatorio(nuevo);
-    // Lo que viene se rearma desde el tema que suena: mezclado, o en el orden de la lista.
-    if (contexto.length > 0) setCola(armarCola(contexto, actualId, nuevo));
-  }, [actualId, aleatorio, contexto]);
+    // Lo que viene de la lista se rearma desde el ancla: mezclado, o en el orden de la lista. La cola
+    // manual no se toca.
+    if (contexto.length > 0) setCola(armarCola(contexto, ancla, nuevo));
+  }, [aleatorio, ancla, contexto]);
 
-  // Lo que queda en la cola y todavía existe (si borran un tema, se saltea).
-  const enCola = useMemo(() => {
-    const existentes = new Set(temas.map((tema) => tema.id));
-    return cola.filter((id) => existentes.has(id) || id === actualId);
-  }, [actualId, cola, temas]);
-  const indice = actualId ? enCola.indexOf(actualId) : -1;
+  // Lo que todavía existe (si borran un tema, se saltea). El ancla se queda aunque la borren: marca
+  // el lugar. Sin lista elegida (se tocó algo de la cola antes de dar play), vale el ranking entero.
+  const existentes = useMemo(() => new Set(temas.map((tema) => tema.id)), [temas]);
+  const colaViva = useMemo(
+    () => (cola.length > 0 ? cola.filter((id) => existentes.has(id) || id === ancla) : temas.map((tema) => tema.id)),
+    [ancla, cola, existentes, temas]
+  );
+  const colaManual = useMemo(() => manualGuardada.filter((id) => existentes.has(id)), [existentes, manualGuardada]);
+  const siguenLista = useMemo(() => siguenDeLaLista(colaViva, ancla, 5), [ancla, colaViva]);
+  const proximoId = proximoTema(colaManual, colaViva, ancla)?.id ?? null;
+  const proximo = temas.find((tema) => tema.id === proximoId) ?? null;
 
   const siguiente = useCallback(() => {
-    const proximo = enCola[indice + 1];
+    const proximo = proximoTema(colaManual, colaViva, ancla);
     if (proximo) {
-      cargarYSonar(proximo);
+      if (!proximo.deLaCola) setAncla(proximo.id);
+      cargarYSonar(proximo.id);
       return;
     }
     // Terminó el último y hay que seguir: la lista vuelve a empezar (mezclada de nuevo si es aleatorio).
-    if (repetirRef.current && enCola.length > 0) {
-      const nuevaCola = armarCola(contexto.length > 0 ? contexto : enCola, null, aleatorio);
+    if (repetirRef.current && colaViva.length > 0) {
+      const nuevaCola = armarCola(contexto.length > 0 ? contexto : colaViva, null, aleatorio);
       if (nuevaCola[0]) {
         setCola(nuevaCola);
+        setAncla(nuevaCola[0]);
         cargarYSonar(nuevaCola[0]);
         return;
       }
@@ -177,7 +236,7 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
       audio.pause();
       audio.currentTime = 0;
     }
-  }, [aleatorio, cargarYSonar, contexto, enCola, indice]);
+  }, [aleatorio, ancla, cargarYSonar, colaManual, colaViva, contexto]);
 
   const anterior = useCallback(() => {
     const audio = audioRef.current;
@@ -185,10 +244,28 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
       audio.currentTime = 0;
       return;
     }
-    const previo = indice > 0 ? enCola[indice - 1] : undefined;
-    if (previo) cargarYSonar(previo);
-    else if (audio) audio.currentTime = 0;
-  }, [cargarYSonar, enCola, indice]);
+    // Sonando uno de la cola manual, atrás está el último de la lista; si no, el anterior de la lista.
+    const previo = ancla !== null && actualId !== ancla && existentes.has(ancla) ? ancla : anteriorDeLaLista(colaViva, ancla);
+    if (previo) {
+      setAncla(previo);
+      cargarYSonar(previo);
+    } else if (audio) audio.currentTime = 0;
+  }, [actualId, ancla, cargarYSonar, colaViva, existentes]);
+
+  const encolar = useCallback((id: string, donde: DondeEncolar) => guardarColaManual(encolarEn(leerColaManual(), id, donde)), []);
+  const quitarDeLaCola = useCallback((id: string) => guardarColaManual(quitarDeCola(leerColaManual(), id)), []);
+  const ordenarCola = useCallback((pedido: string[]) => guardarColaManual(reordenarCola(leerColaManual(), pedido)), []);
+  const vaciarCola = useCallback(() => guardarColaManual([]), []);
+  /** Desde la hoja: suena ya uno de la cola (al empezar sale de ella); la lista sigue después desde donde venía. */
+  const saltarACola = cargarYSonar;
+  /** Desde la hoja: suena ya uno de los que venían de la lista, y la lista sigue desde ese. */
+  const saltarEnLista = useCallback(
+    (id: string) => {
+      setAncla(id);
+      cargarYSonar(id);
+    },
+    [cargarYSonar]
+  );
 
   const irA = useCallback((segundos: number) => {
     const audio = audioRef.current;
@@ -339,7 +416,33 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
     }
   }, [anterior, irA, siguiente]);
 
-  return { audioRef, actual, sonando, tiempo, duracion, aleatorio, reproducir, reproducirLista, alternar, alternarAleatorio, siguiente, anterior, irA };
+  return {
+    audioRef,
+    actual,
+    sonando,
+    tiempo,
+    duracion,
+    aleatorio,
+    reproducir,
+    reproducirLista,
+    alternar,
+    alternarAleatorio,
+    siguiente,
+    anterior,
+    irA,
+    /** Lo pedido con "Que siga" / "Al final", en orden. */
+    colaManual,
+    /** Los próximos de la lista, para cuando la cola manual se vacíe. */
+    siguenLista,
+    /** Lo que suena cuando termine el actual (null = nada). */
+    proximo,
+    encolar,
+    quitarDeLaCola,
+    ordenarCola,
+    vaciarCola,
+    saltarACola,
+    saltarEnLista,
+  };
 }
 
 function PlayIcon() {
@@ -401,6 +504,15 @@ function PlaylistIcon() {
   );
 }
 
+export function ColaIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9">
+      <path d="M4 7h16M4 12h10M4 17h7" strokeLinecap="round" />
+      <path d="M17 13v6M14 16h6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function SubirIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.9">
@@ -421,11 +533,13 @@ type BarraProps = {
   onSostener?: (sostiene: boolean) => void;
   /** Jugando no hay manija: la barra no sale, y la manija tapaba el dedo que maneja la nave. */
   sinManija?: boolean;
+  /** Abre la hoja "A continuación". */
+  onCola: () => void;
 };
 
 /** Barra fija abajo: portada, título, controles y la línea de tiempo arrastrable. */
-export function BarraReproductor({ reproductor, onNave, naveAbierta, escondida = false, onMostrar, onSostener, sinManija = false }: BarraProps) {
-  const { audioRef, actual, sonando, tiempo, duracion, alternar, siguiente, anterior, irA } = reproductor;
+export function BarraReproductor({ reproductor, onNave, naveAbierta, escondida = false, onMostrar, onSostener, sinManija = false, onCola }: BarraProps) {
+  const { audioRef, actual, sonando, tiempo, duracion, alternar, siguiente, anterior, irA, proximo, colaManual } = reproductor;
 
   return (
     <>
@@ -457,6 +571,29 @@ export function BarraReproductor({ reproductor, onNave, naveAbierta, escondida =
           }`}
         >
           <div className="mx-auto flex max-w-xl flex-col gap-2">
+            {/* Lo que viene, siempre a la vista: tocarlo abre la cola. */}
+            <button
+              type="button"
+              onClick={onCola}
+              aria-label={proximo ? `Sigue ${proximo.titulo}. Ver la cola` : "Ver la cola"}
+              className="-mt-1 flex items-center gap-2 rounded-xl px-1 py-1 text-left text-sm text-zinc-400 hover:text-white"
+            >
+              <ColaIcon />
+              <span className="min-w-0 flex-1 truncate">
+                {proximo ? (
+                  <>
+                    Sigue: <span className="font-semibold text-zinc-100">{proximo.titulo}</span>
+                  </>
+                ) : (
+                  "No sigue nada"
+                )}
+              </span>
+              {colaManual.length > 0 ? (
+                <span className="shrink-0 rounded-full bg-[#8cff59]/15 px-2 py-0.5 text-xs font-semibold tabular-nums text-[#8cff59]">
+                  {colaManual.length} en cola
+                </span>
+              ) : null}
+            </button>
             {/* Tres columnas iguales a los costados: los controles quedan en el centro exacto. */}
             <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
               <div className="flex min-w-0 items-center gap-3">

@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { armarCola, filtrarTemas, mezclar, normalizar, ordenarRanking, segundosParaEscucha } from "@/lib/estudio-lista";
+import {
+  anteriorDeLaLista,
+  armarCola,
+  encolar,
+  filtrarTemas,
+  mezclar,
+  normalizar,
+  ordenarRanking,
+  proximoTema,
+  quitarDeCola,
+  reordenarCola,
+  segundosParaEscucha,
+  siguenDeLaLista,
+} from "@/lib/estudio-lista";
 
 const temas = [
   { id: "a", titulo: "BLINGDADO", genero: "Trap" },
@@ -46,6 +59,49 @@ describe("cola de reproducción", () => {
   it("mezclar no pierde ni duplica", () => {
     const lista = Array.from({ length: 51 }, (_, i) => i);
     expect([...mezclar(lista)].sort((x, y) => x - y)).toEqual(lista);
+  });
+});
+
+describe("cola manual", () => {
+  const lista = ["a", "b", "c", "d"];
+
+  it("'que siga' va primero, 'al final' va último, y encolar de nuevo mueve sin duplicar", () => {
+    expect(encolar(["x"], "y", "sigue")).toEqual(["y", "x"]);
+    expect(encolar(["x"], "y", "final")).toEqual(["x", "y"]);
+    expect(encolar(["x", "y", "z"], "z", "sigue")).toEqual(["z", "x", "y"]);
+    expect(encolar(["x", "y"], "x", "final")).toEqual(["y", "x"]);
+  });
+
+  it("lo encolado suena antes que la lista", () => {
+    expect(proximoTema(["d"], lista, "a")).toEqual({ id: "d", deLaCola: true });
+  });
+
+  it("con la cola vacía, la lista sigue desde el ancla y no desde el encolado", () => {
+    // Sonó "a" de la lista, después "d" de la cola: lo que viene es "b", no lo que sigue a "d".
+    expect(proximoTema([], lista, "a")).toEqual({ id: "b", deLaCola: false });
+  });
+
+  it("al final de la lista y sin cola no queda nada", () => {
+    expect(proximoTema([], lista, "d")).toBeNull();
+    expect(proximoTema([], [], null)).toBeNull();
+  });
+
+  it("sin ancla, la lista arranca desde el principio", () => {
+    expect(proximoTema([], lista, null)).toEqual({ id: "a", deLaCola: false });
+    // Un ancla que ya no está en la lista (se borró el tema): también desde el principio.
+    expect(proximoTema([], lista, "borrado")).toEqual({ id: "a", deLaCola: false });
+  });
+
+  it("muestra lo que viene de la lista y encuentra el anterior", () => {
+    expect(siguenDeLaLista(lista, "a", 2)).toEqual(["b", "c"]);
+    expect(siguenDeLaLista(lista, "c", 5)).toEqual(["d"]);
+    expect(anteriorDeLaLista(lista, "c")).toBe("b");
+    expect(anteriorDeLaLista(lista, "a")).toBeNull();
+  });
+
+  it("quita y reordena", () => {
+    expect(quitarDeCola(["x", "y"], "x")).toEqual(["y"]);
+    expect(reordenarCola(["x", "y", "z"], ["z", "x"])).toEqual(["z", "x", "y"]);
   });
 });
 
