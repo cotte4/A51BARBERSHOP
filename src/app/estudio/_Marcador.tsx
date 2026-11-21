@@ -274,7 +274,7 @@ export default function Marcador({ estado, sonando, rival: rivalProp, desbloqueo
               <div className="w-full max-w-[16rem]" role="status" aria-label={`Jefe: ${Math.round(jefe.vida * 100)}% de vida`}>
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-red-300">{jefe.numero > 1 ? `Jefe ${jefe.numero}` : "Jefe"}</span>
-                  <span className="text-[11px] text-zinc-300 drop-shadow">{jefe.rompible ? "¡Rompelo a tiros y a estrellas!" : "Agarrá estrellas: le pegan"}</span>
+                  <span className="text-[11px] text-zinc-300 drop-shadow">{jefe.rompible ? "Tu láser dispara solo · sumá estrellas" : "Cada estrella que agarrás le pega"}</span>
                 </div>
                 <div className="mt-1 h-2 overflow-hidden rounded-full border border-red-500/35 bg-red-500/10">
                   <div className="h-full origin-left rounded-full bg-[#ff3b3b] transition-transform duration-300" style={{ transform: `scaleX(${Math.max(0, Math.min(1, jefe.vida))})` }} />

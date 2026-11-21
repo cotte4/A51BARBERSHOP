@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { FICHAS, NAVE_INICIAL, type Habilidad, type ModeloNave } from "@/lib/estudio-naves";
-import { AYUDAS_TEMPORALES, COLOR_AYUDA, crearBurbuja, crearCampoIman, crearCapsula, crearLaserJuego, NOMBRE_AYUDA, RADIO_CAPSULA, type AyudaTemporal, type TipoAyuda } from "./_naveAyudas";
+import { AYUDAS_TEMPORALES, COLOR_AYUDA, crearBurbuja, crearCampoIman, crearCapsula, crearLaserJuego, crearTiros, NOMBRE_AYUDA, RADIO_CAPSULA, type AyudaTemporal, type TipoAyuda } from "./_naveAyudas";
 import { crearChispas } from "./_naveChispas";
 import { crearDrones, crearEscoltas } from "./_naveEscoltas";
 import { COLOR_NAVE, MEDIDAS_NAVE } from "./_naveFlota";
@@ -410,11 +410,12 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
   const burbuja = crearBurbuja();
   const campoIman = crearCampoIman();
   const laser = crearLaserJuego();
+  const tiros = crearTiros();
   const jefe = crearJefe(kit, chispas);
   const escoltas = crearEscoltas(kit);
   const drones = crearDrones(kit);
 
-  grupo.add(...mallas, escudo, capsulaVista.obj, capsulaVista.marca, burbuja.obj, campoIman.obj, laser.obj, jefe.obj, escoltas.obj, drones.obj, chispas.obj);
+  grupo.add(...mallas, escudo, capsulaVista.obj, capsulaVista.marca, burbuja.obj, campoIman.obj, laser.obj, tiros.obj, jefe.obj, escoltas.obj, drones.obj, chispas.obj);
   grupo.visible = false;
 
   const pool: Roca[] = Array.from({ length: METEORITOS }, () => ({
@@ -645,7 +646,8 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
       // Se suma a las que ya tenés; si es la misma, vuelve a durar entera. El marcador se entera en el
       // próximo cuadro (ver "Tiempos" en actualizar).
       hastaAyuda[tipo] = reloj + DURA_AYUDA;
-      eventos.alSumar(`¡${NOMBRE_AYUDA[tipo]}!`, donde.copy(nave));
+      // El láser no tiene botón: hay que decirlo, si no nadie se entera de que está disparando.
+      eventos.alSumar(tipo === "laser" ? "¡Láser! Dispara solo" : `¡${NOMBRE_AYUDA[tipo]}!`, donde.copy(nave));
     }
     if (jefeEnCurso) ponerJefe();
     avisar();
@@ -780,18 +782,28 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     if (!capsula.activa) lanzarCapsulaSuelta(estado.vidas < VIDAS ? "vida" : undefined);
   };
 
-  /** Algo le pegó al jefe (una estrella, la bomba): el daño se achica con su dureza. */
+  /**
+   * Algo le pegó al jefe (una estrella, el láser, la bomba): el daño se achica con su dureza, y sale
+   * escrito encima de él, así se entiende qué le hizo cada cosa.
+   */
   const pegarAlJefe = (dano: number) => {
+    const real = dano / dureza();
     jefe.blanco(punto);
-    if (jefe.golpear(dano / dureza(), punto, reloj)) romperJefe();
-    else ponerJefe();
+    if (jefe.golpear(real, punto, reloj)) {
+      romperJefe();
+    } else {
+      eventos.alSumar(`−${Math.max(1, Math.round(real * 100))}%`, donde.copy(jefe.posicion));
+      ponerJefe();
+    }
+    avisar();
   };
 
-  /** Una estrella agarrada mientras pelea el jefe sale disparada contra él, desde donde se agarró. */
-  const dispararEstrella = (desde: THREE.Vector3) => {
-    laser.disparar(origen.copy(desde), jefe.blanco(punto), colorLaser.copy(materialOrbe.color), reloj, escalaNave);
-    if (jefe.golpear(DANO_ESTRELLA / dureza(), punto, reloj)) romperJefe();
-    else ponerJefe();
+  /** Una estrella agarrada mientras pelea el jefe sale volando contra él, desde donde se agarró. */
+  const dispararEstrella = (desde: THREE.Vector3) => tiros.lanzar(desde, colorLaser.copy(materialOrbe.color), reloj);
+
+  /** El tiro llegó: recién ahí le pega. */
+  const llegoTiro = () => {
+    if (jefeEnCurso && jefe.peleando) pegarAlJefe(DANO_ESTRELLA);
   };
 
   /**
@@ -846,11 +858,8 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     origen.set(nave.x, nave.y + 0.1 * escalaNave, nave.z - 0.5 * escalaNave);
     const roca = rocaParaLaser();
     if (jefe.peleando && jefeEnCurso && (!roca || !amenaza(roca))) {
-      jefe.blanco(punto);
-      laser.disparar(origen, punto, colorLaser, reloj, escalaNave);
-      if (jefe.golpear((deAyuda ? DANO_LASER.ayuda : DANO_LASER.habilidad) / dureza(), punto, reloj)) romperJefe();
-      else ponerJefe();
-      avisar();
+      laser.disparar(origen, jefe.blanco(punto), colorLaser, reloj, escalaNave);
+      pegarAlJefe(deAyuda ? DANO_LASER.ayuda : DANO_LASER.habilidad);
     } else if (roca) {
       laser.disparar(origen, roca.pos, colorLaser, reloj, escalaNave);
       romperRoca(roca);
@@ -907,6 +916,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
     burbuja.apagar();
     campoIman.apagar();
     laser.apagar();
+    tiros.apagar();
     chispas.limpiar();
     escudo.visible = false;
   };
@@ -1338,6 +1348,9 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
       campoIman.actualizar(dt, reloj, nave, (iman ?? IMAN.habilidad).radio * escalaNave, colorIman);
 
       laser.actualizar(reloj);
+      // Los tiros siguen al jefe mientras pelea; si se fue o se rompió, los que quedaban en el aire se pierden.
+      if (jefeEnCurso && jefe.peleando) tiros.actualizar(reloj, jefe.posicion, escalaNave, llegoTiro);
+      else tiros.apagar();
       chispas.actualizar(dt);
 
       // Escudo después de un choque: tenue y se apaga de a poco, sin titilar.
@@ -1374,6 +1387,7 @@ export function crearJuego(eventos: EventosJuego, kit: Kit) {
       burbuja.liberar();
       campoIman.liberar();
       laser.liberar();
+      tiros.liberar();
       jefe.liberar();
       escoltas.liberar();
       drones.liberar();

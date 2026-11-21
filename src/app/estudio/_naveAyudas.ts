@@ -7,7 +7,7 @@ import { conBorde } from "./_naveMateriales";
 // pega) vive en _naveJuego.ts; acá solo se dibuja.
 //
 // Fotosensibilidad: la burbuja entra y sale con rampas (nunca de un cuadro al otro), el campo del
-// imán es tenue y gira lento, y el láser es finito y lo limita el juego a 2 por segundo.
+// imán es tenue y gira lento, y el láser es una línea (no un área) que el juego limita a 2 por segundo.
 
 /** Las que duran un rato (y se pueden tener varias a la vez). */
 export const AYUDAS_TEMPORALES = ["escudo", "iman", "laser"] as const;
@@ -438,7 +438,9 @@ export function crearCampoIman() {
 // ————————————————————————————— Láser —————————————————————————————
 
 const LASERES = 3;
-const VIDA_LASER = 0.26;
+// Was jugó varias partidas sin enterarse de que la nave disparaba: con 0,03 de radio y un cuarto de
+// segundo no se veía. Ahora es el doble de grueso y dura casi medio segundo.
+const VIDA_LASER = 0.42;
 
 /**
  * El láser del juego: como los del show (núcleo casi blanco y halo del color), más grueso para que
@@ -446,8 +448,8 @@ const VIDA_LASER = 0.26;
  */
 export function crearLaserJuego() {
   const grupo = new THREE.Group();
-  const geometria = new THREE.CylinderGeometry(0.03, 0.03, 1, 6).translate(0, 0.5, 0);
-  const geometriaHalo = new THREE.CylinderGeometry(0.11, 0.11, 1, 10, 1, true).translate(0, 0.5, 0);
+  const geometria = new THREE.CylinderGeometry(0.06, 0.06, 1, 6).translate(0, 0.5, 0);
+  const geometriaHalo = new THREE.CylinderGeometry(0.2, 0.2, 1, 10, 1, true).translate(0, 0.5, 0);
   const arriba = new THREE.Vector3(0, 1, 0);
   const direccion = new THREE.Vector3();
   const pool = Array.from({ length: LASERES }, () => {
@@ -500,6 +502,78 @@ export function crearLaserJuego() {
       pool.forEach((l) => {
         l.material.dispose();
         l.materialHalo.dispose();
+      });
+    },
+  };
+}
+
+// ————————————————————————————— Tiros —————————————————————————————
+
+const TIROS = 4;
+/** Lo que tarda un tiro en llegar al jefe: se alcanza a ver salir de la nave y pegar. */
+const VUELO_TIRO = 0.4;
+
+/**
+ * La estrella que agarraste, volando hacia el jefe: un rombo claro con su estela. No es un rayo
+ * instantáneo a propósito: se ve de dónde sale y a quién le pega. El daño lo pone el juego cuando llega.
+ */
+export function crearTiros() {
+  const grupo = new THREE.Group();
+  const geometria = new THREE.OctahedronGeometry(0.22, 0);
+  // La estela: un cono con la base en el tiro y la punta para atrás.
+  const geometriaEstela = new THREE.ConeGeometry(0.17, 1.8, 8, 1, true).rotateX(Math.PI).translate(0, -0.9, 0);
+  const arriba = new THREE.Vector3(0, 1, 0);
+  const antes = new THREE.Vector3();
+  const rumbo = new THREE.Vector3();
+  const pool = Array.from({ length: TIROS }, () => {
+    const material = new THREE.MeshBasicMaterial({ fog: false });
+    const materialEstela = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    const tiro = new THREE.Group();
+    const nucleo = new THREE.Mesh(geometria, material);
+    tiro.add(nucleo, new THREE.Mesh(geometriaEstela, materialEstela));
+    tiro.visible = false;
+    grupo.add(tiro);
+    return { tiro, nucleo, material, materialEstela, desde: new THREE.Vector3(), sale: -10 };
+  });
+
+  return {
+    obj: grupo,
+    lanzar: (desde: THREE.Vector3, color: THREE.Color, reloj: number) => {
+      const libre = pool.find((t) => !t.tiro.visible) ?? pool[0];
+      libre.desde.copy(desde);
+      libre.sale = reloj;
+      libre.material.color.copy(color).lerp(BLANCO, 0.5);
+      libre.materialEstela.color.copy(color);
+      libre.tiro.position.copy(desde);
+      libre.tiro.visible = true;
+    },
+    /** Los lleva hacia `hacia` (el jefe, que se mueve). `alLlegar` se llama una vez por tiro que llega. */
+    actualizar: (reloj: number, hacia: THREE.Vector3, escala: number, alLlegar: () => void) => {
+      for (const t of pool) {
+        if (!t.tiro.visible) continue;
+        const p = (reloj - t.sale) / VUELO_TIRO;
+        if (p >= 1 || p < 0) {
+          t.tiro.visible = false;
+          if (p >= 1) alLlegar();
+          continue;
+        }
+        antes.copy(t.tiro.position);
+        // Arranca despacio y acelera, con una comba para arriba: se lee como algo que tiraste.
+        t.tiro.position.lerpVectors(t.desde, hacia, p * p);
+        t.tiro.position.y += Math.sin(p * Math.PI) * 1.2 * escala;
+        rumbo.subVectors(t.tiro.position, antes);
+        if (rumbo.lengthSq() > 1e-8) t.tiro.quaternion.setFromUnitVectors(arriba, rumbo.normalize());
+        t.tiro.scale.setScalar(escala * (1 + p * 0.6));
+        t.nucleo.rotation.y = reloj * 9;
+      }
+    },
+    apagar: () => pool.forEach((t) => (t.tiro.visible = false)),
+    liberar: () => {
+      geometria.dispose();
+      geometriaEstela.dispose();
+      pool.forEach((t) => {
+        t.material.dispose();
+        t.materialEstela.dispose();
       });
     },
   };
