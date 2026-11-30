@@ -1,6 +1,7 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin } from "better-auth/plugins/admin";
+import { passkey } from "@better-auth/passkey";
 import { createAccessControl } from "better-auth/plugins";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -32,6 +33,16 @@ const marcianoRole = ac.newRole({
   session: [],
 });
 
+function dominioDeLaApp(): string | undefined {
+  const url = process.env.NEXT_PUBLIC_APP_URL || process.env.BETTER_AUTH_URL;
+  if (!url) return undefined;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
 export const auth = betterAuth({
   database: drizzleAdapter(db, {
     provider: "pg",
@@ -52,6 +63,12 @@ export const auth = betterAuth({
     },
   },
   plugins: [
+    // Entrar con Face ID / huella. La llave queda atada al dominio (rpID): una creada en localhost
+    // no sirve en producción y viceversa. El origen se toma del pedido.
+    passkey({
+      rpName: "A51 Barber",
+      rpID: dominioDeLaApp(),
+    }),
     admin({
       defaultRole: "barbero",
       adminRoles: ["admin", "asesor"],

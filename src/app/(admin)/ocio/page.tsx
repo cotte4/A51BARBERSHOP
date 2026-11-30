@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { listarTemas, puedeEntrarAlEstudio } from "@/lib/estudio";
 import { getTorneoVigente } from "@/lib/torneo-data";
+import ActivarFaceId from "@/components/auth/ActivarFaceId";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +59,8 @@ export default async function OcioPage() {
             icono={<IconoPelota />}
           />
         </div>
+
+        <ActivarFaceId />
       </div>
     </main>
   );

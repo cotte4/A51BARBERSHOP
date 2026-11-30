@@ -1,16 +1,58 @@
 "use client";
 
 import Image from "next/image";
-import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { signIn } from "@/lib/auth-client";
+import { CLAVE_FACE_ID, IconoCara } from "@/components/auth/ActivarFaceId";
+
+// Navegación completa (no router.push): así Safari ofrece guardar la contraseña en el llavero (y la
+// próxima vez la completa con Face ID), y la página siguiente arranca con la cookie nueva.
+function entrar() {
+  window.location.assign("/");
+}
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  // "primero": este equipo ya activó Face ID, va arriba y en verde. "tambien": se ofrece, debajo.
+  const [faceId, setFaceId] = useState<"no" | "tambien" | "primero">("no");
+  const conFaceId = faceId !== "no";
+
+  useEffect(() => {
+    if (!("PublicKeyCredential" in window)) return;
+    // Leer localStorage recién en el navegador.
+    setFaceId(localStorage.getItem(CLAVE_FACE_ID) === "activado" ? "primero" : "tambien");
+    // Autocompletado: tocar el campo de email ya ofrece la passkey guardada en el teclado del iPhone.
+    const disponible = PublicKeyCredential.isConditionalMediationAvailable?.();
+    void disponible?.then((si) => {
+      if (!si) return;
+      void signIn.passkey({ autoFill: true }).then(({ error: fallo }) => {
+        if (!fallo) {
+          localStorage.setItem(CLAVE_FACE_ID, "activado");
+          entrar();
+        }
+      });
+    });
+  }, []);
+
+  async function conPasskey() {
+    setLoading(true);
+    setError("");
+    const { error: fallo } = await signIn.passkey();
+    if (!fallo) {
+      localStorage.setItem(CLAVE_FACE_ID, "activado");
+      entrar();
+      return;
+    }
+    setError(
+      "code" in fallo && fallo.code === "AUTH_CANCELLED"
+        ? "Se canceló o este celu todavía no tiene Face ID activado. Entrá con tu contraseña y activalo en Ocio."
+        : "No se pudo entrar con Face ID. Probá con tu contraseña."
+    );
+    setLoading(false);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -28,8 +70,7 @@ export default function LoginPage() {
       return;
     }
 
-    router.push("/");
-    router.refresh();
+    entrar();
   }
 
   return (
@@ -70,7 +111,7 @@ export default function LoginPage() {
                 Hola
               </h1>
               <p className="mt-3 max-w-sm text-sm leading-6 text-zinc-300">
-                Entrá con tu email y tu contraseña.
+                {conFaceId ? "Entrá con Face ID o con tu email y tu contraseña." : "Entrá con tu email y tu contraseña."}
               </p>
 
               <div className="mt-4 grid grid-cols-3 gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-300">
@@ -86,6 +127,8 @@ export default function LoginPage() {
               </div>
             </div>
 
+            {faceId === "primero" ? <BotonFaceId onClick={conPasskey} disabled={loading} principal /> : null}
+
             <form onSubmit={handleSubmit} className="mt-6 space-y-4">
               <div>
                 <label htmlFor="email" className="mb-2 block text-sm font-medium text-zinc-300">
@@ -93,11 +136,12 @@ export default function LoginPage() {
                 </label>
                 <input
                   id="email"
+                  name="email"
                   type="email"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   required
-                  autoComplete="email"
+                  autoComplete="username webauthn"
                   placeholder="tu@email.com"
                   className="h-12 w-full rounded-2xl border border-zinc-700 bg-zinc-950/75 px-4 text-zinc-50 outline-none focus:border-[#8cff59] focus:ring-2 focus:ring-[#8cff59]/20"
                 />
@@ -112,6 +156,7 @@ export default function LoginPage() {
                 </label>
                 <input
                   id="password"
+                  name="password"
                   type="password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
@@ -131,14 +176,34 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="neon-button h-12 w-full rounded-2xl text-base font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                className={`${faceId === "primero" ? "ghost-button" : "neon-button"} h-12 w-full rounded-2xl text-base font-semibold disabled:cursor-not-allowed disabled:opacity-50`}
               >
-                {loading ? "Entrando…" : "Entrar"}
+                {loading ? "Entrando…" : faceId === "primero" ? "Entrar con contraseña" : "Entrar"}
               </button>
             </form>
+
+            {faceId === "tambien" ? (
+              <div className="mt-3">
+                <BotonFaceId onClick={conPasskey} disabled={loading} />
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+function BotonFaceId({ onClick, disabled, principal = false }: { onClick: () => void; disabled: boolean; principal?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={`${principal ? "neon-button mt-6" : "ghost-button"} flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-base font-semibold disabled:cursor-not-allowed disabled:opacity-50`}
+    >
+      <IconoCara className="h-5 w-5" />
+      Entrar con Face ID
+    </button>
   );
 }
