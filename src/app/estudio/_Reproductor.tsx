@@ -14,6 +14,7 @@ import {
   type DondeEncolar,
 } from "@/lib/estudio-lista";
 import { duracionEscuchable } from "@/lib/estudio-recorte";
+import { linkConTema, rutaAudio, temaDelSrc } from "./_audioSrc";
 import { formatDuracion } from "@/lib/estudio-reglas";
 
 const ARTISTA = "Was & Pinky";
@@ -83,9 +84,8 @@ function suscribirCola(avisar: () => void) {
   };
 }
 
-function audioUrl(id: string) {
-  return `/api/estudio/temas/${id}/audio`;
-}
+// Los links firmados duran 6 h (src/lib/estudio.ts); uno pedido de antemano se usa si tiene menos de 5.
+const LINK_USABLE_MS = 5 * 60 * 60 * 1000;
 
 export function portadaUrl(tema: TemaEstudio) {
   return tema.tienePortada ? `/api/estudio/temas/${tema.id}/portada` : null;
@@ -135,6 +135,23 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
 
   const actual = temas.find((tema) => tema.id === actualId) ?? null;
 
+  // Links firmados pedidos de antemano para el tema que sigue. Con la pantalla bloqueada, el cambio de
+  // tema va directo al Blob: no pasa por la sesión (si el celu perdió la cookie, la ruta da 401 y el
+  // audio se callaba) ni espera a que despierte la función.
+  const linksRef = useRef(new Map<string, { link: string; pedidoEn: number }>());
+  const pedirLink = useCallback(async (id: string) => {
+    const guardado = linksRef.current.get(id);
+    if (guardado && Date.now() - guardado.pedidoEn < LINK_USABLE_MS / 2) return;
+    try {
+      const res = await fetch(`${rutaAudio(id)}?link=1`, { cache: "no-store" });
+      if (!res.ok) return;
+      const { link } = (await res.json()) as { link?: string };
+      if (link) linksRef.current.set(id, { link, pedidoEn: Date.now() });
+    } catch {
+      // Sin red: al cambiar de tema se usa la ruta propia, como antes.
+    }
+  }, []);
+
   const cargarYSonar = useCallback((id: string) => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -145,7 +162,9 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
     setActualId(id);
     setTiempo(0);
     setDuracion(0);
-    audio.src = audioUrl(id);
+    const guardado = linksRef.current.get(id);
+    audio.src =
+      guardado && Date.now() - guardado.pedidoEn < LINK_USABLE_MS ? linkConTema(guardado.link, id) : rutaAudio(id);
     void audio.play().catch(() => setSonando(false));
   }, []);
 
@@ -275,6 +294,11 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
     setTiempo(audio.currentTime);
   }, []);
 
+  // Mientras suena uno, se pide el link del que sigue (y se renueva si quedó viejo).
+  useEffect(() => {
+    if (actualId && proximoId) void pedirLink(proximoId);
+  }, [actualId, pedirLink, proximoId]);
+
   // Si borran el tema que está sonando, se para.
   useEffect(() => {
     if (actualId && !temas.some((tema) => tema.id === actualId)) {
@@ -343,7 +367,7 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
       escucha.ultimo = audio.currentTime;
       if (escucha.contada || audio.paused || avance <= 0 || avance > 1.5) return;
       escucha.segundos += avance;
-      const id = new URL(audio.src, window.location.href).pathname.split("/")[4];
+      const id = temaDelSrc(audio.src);
       if (id && escucha.segundos >= segundosParaEscucha(audio.duration || 0)) {
         escucha.contada = true;
         alEscucharRef.current?.(id);
@@ -372,9 +396,10 @@ export function useReproductor(temas: TemaEstudio[], { alEscuchar, repetir = fal
       }
       reintentoRef.current = true;
       retomarDesdeRef.current = audio.currentTime;
-      const id = new URL(audio.src, window.location.href).pathname.split("/")[4];
+      const id = temaDelSrc(audio.src);
       if (!id) return;
-      audio.src = `${audioUrl(id)}?r=${Date.now()}`;
+      linksRef.current.delete(id);
+      audio.src = `${rutaAudio(id)}?r=${Date.now()}`;
       void audio.play().catch(() => setSonando(false));
     };
 

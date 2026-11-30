@@ -37,6 +37,7 @@ import { mundoDeTema, PALETAS, type MundoTema } from "./_naveMundo";
 import { crearLaseres, crearNodriza, crearRave, crearTunel, type Musica } from "./_naveShow";
 import { crearTerreno } from "./_naveTerreno";
 import { crearOnditas, crearToques, type Limites } from "./_naveToque";
+import { temaDelSrc } from "./_audioSrc";
 
 // La nave del Estudio: aparece al dar play y se va al pausar. Un show armado con el tema que
 // suena (ver _analisis.ts): la nodriza con el espectro alrededor, el túnel, el terreno, la rave
@@ -100,12 +101,6 @@ const RADIO_BOLO = { mouse: 18, dedo: 28 };
 const VUELTA_AL_PRINCIPIO = 1.5;
 
 type Modo = "nada" | "nodriza" | "arrastre" | "barrer" | "bailarin" | "agarre" | "juego";
-
-/** El id del tema que tiene cargado el <audio> (su src es /api/estudio/temas/<id>/audio). */
-function temaDelSrc(src: string): string | null {
-  const partes = src.split("/api/estudio/temas/")[1];
-  return partes ? (partes.split("/")[0] ?? null) : null;
-}
 
 /** Distancia de (x, y) al segmento a–b (en píxeles de pantalla). */
 function distanciaASegmento(x: number, y: number, ax: number, ay: number, bx: number, by: number) {
