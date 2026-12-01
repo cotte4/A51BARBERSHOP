@@ -448,7 +448,6 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
             ) : null}
           </div>
         )}
-        {ordenando ? null : <p className="-mt-3 hidden text-sm text-zinc-500 sm:block">Para subir, también podés arrastrar los MP3 acá, uno o varios.</p>}
 
         {avisoArrastre ? (
           <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">{avisoArrastre}</p>
@@ -474,7 +473,7 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
                   onChange={(evento) => setBusqueda(evento.target.value)}
                   placeholder="Buscar en el Estudio"
                   aria-label="Buscar un tema por nombre"
-                  className="w-full rounded-xl border border-transparent bg-white/8 py-2.5 pl-9 pr-9 text-white placeholder:text-zinc-500 focus:border-[#8cff59]/50 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+                  className="w-full rounded-xl border border-zinc-700 bg-white/8 py-2.5 pl-9 pr-9 text-white placeholder:text-zinc-500 hover:border-zinc-600 focus:border-[#8cff59]/60 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
                 />
                 {busqueda ? (
                   <button
@@ -497,8 +496,8 @@ export default function EstudioClient({ temas, juego }: { temas: TemaEstudio[]; 
                         type="button"
                         onClick={() => setGenero(opcion)}
                         aria-pressed={elegido}
-                        className={`shrink-0 rounded-full px-3.5 py-1.5 text-sm font-semibold ${
-                          elegido ? "bg-[#8cff59] text-[#07130a]" : "bg-white/8 text-zinc-200 hover:bg-white/12"
+                        className={`shrink-0 rounded-full border px-3.5 py-1.5 text-sm font-semibold ${
+                          elegido ? "border-[#b6ff84]/70 bg-[#8cff59] text-[#07130a]" : "border-white/10 bg-white/8 text-zinc-200 hover:border-white/25 hover:bg-white/12"
                         }`}
                       >
                         {opcion ?? "Todos"}
